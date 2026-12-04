@@ -95,6 +95,7 @@ object VoipApps {
         App("com.google.android.apps.googlevoice", "Google Voice", "gvoice"),
         App("us.zoom.videomeetings", "Zoom", "zoom", note = ZOOM_ORIGINAL_SOUND),
         App("com.tencent.mm", "WeChat", "wechat", note = WECHAT_SHARED_SOUND),
+        App("im.thebot.messenger", "BOTIM", "botim"),
     )
 
     /*

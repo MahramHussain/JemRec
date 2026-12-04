@@ -233,6 +233,7 @@
         <package android:name="com.google.android.apps.googlevoice" />
         <package android:name="us.zoom.videomeetings" />
         <package android:name="com.tencent.mm" />
+        <package android:name="im.thebot.messenger" />
         <!--
           The shell, whose permissions decide whether messenger calls can be
           recorded at all: see VoipApps.supported.
