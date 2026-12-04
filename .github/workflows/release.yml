@@ -62,6 +62,8 @@ jobs:
   # from a commit on main. That commit is the one F-Droid builds and the one
   # the APK's version-control stamp names.
   decide:
+    # The signed release pipeline belongs to the official repository.
+    if: github.repository == 'jemcik/JemRec'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.decide.outputs.tag }}
