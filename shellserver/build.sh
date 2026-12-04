@@ -38,8 +38,15 @@ D8="$SDK/build-tools/$BUILD_TOOLS/d8"
 OUT="$HERE/build"
 JAR="$HERE/jemrec-capture.jar"
 
+# Git for Windows and other Windows Bash distributions report their platform
+# through uname even when an inherited OSTYPE differs from the local default.
+ON_WINDOWS=false
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) ON_WINDOWS=true ;;
+esac
+
 [ -f "$ANDROID_JAR" ] || { echo "missing $ANDROID_JAR" >&2; exit 1; }
-if [[ "$OSTYPE" == msys* ]]; then
+if "$ON_WINDOWS"; then
     D8_JAR="$SDK/build-tools/$BUILD_TOOLS/lib/d8.jar"
     [ -f "$D8_JAR" ] || { echo "missing $D8_JAR" >&2; exit 1; }
 else
@@ -100,7 +107,7 @@ echo "javac: $JAVAC ($("$JAVAC" --version))"
 # F-Droid's reproducible-build check for no reason a person would ever find.
 echo "dexing with build-tools $BUILD_TOOLS"
 find build/classes -name '*.class' > build/classes.txt
-if [[ "$OSTYPE" == msys* ]]; then
+if "$ON_WINDOWS"; then
     # Run the same D8 entry point as d8.bat with the selected JDK, without
     # passing paths through cmd.exe's argument parser.
     "${JAVAC%/*}/java" -Xmx1024M -Xss1m -cp "$(cygpath -am "$D8_JAR")" \
