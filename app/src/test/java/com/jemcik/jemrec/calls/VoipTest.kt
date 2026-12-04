@@ -206,6 +206,7 @@ class VoipTest {
                 "whatsapp", "telegram", "signal", "viber", "meet", "voip",
                 // 1.12
                 "imo", "messenger", "gvoice", "zoom", "wechat",
+                "botim",
             ),
             VoipApps.TAGS,
         )
@@ -241,7 +242,7 @@ class VoipTest {
     /** The sentences that say which apps there are name every one, once. */
     @Test fun theAppsByName() {
         assertEquals(
-            "WhatsApp, Telegram, Signal, Viber, Google Meet, imo, Messenger, Google Voice, Zoom and WeChat",
+            "WhatsApp, Telegram, Signal, Viber, Google Meet, imo, Messenger, Google Voice, Zoom, WeChat and BOTIM",
             VoipApps.names("and"),
         )
         assertEquals(VoipApps.TAGS.size - 1, VoipApps.names("or").split(", ", " or ").size)
