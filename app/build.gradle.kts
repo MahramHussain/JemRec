@@ -449,7 +449,21 @@ val shellServerJar = File(shellServerDir, "jemrec-capture.jar")
 val buildShellServer = tasks.register<Exec>("buildShellServer") {
     description = "Compiles the shell-side capture daemon to a classes.dex jar"
     workingDir = shellServerDir
-    commandLine("./build.sh")
+    val windowsBuild = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+    if (windowsBuild) {
+        val gitBash = providers.environmentVariable("JEMREC_BASH")
+            .orElse(providers.environmentVariable("ProgramFiles").map { File(it, "Git/bin/bash.exe").path })
+            .get()
+        require(File(gitBash).isFile) { "Git Bash was not found at $gitBash. Set JEMREC_BASH to Git's bin/bash.exe." }
+        commandLine(gitBash, "./build.sh")
+    } else {
+        commandLine("./build.sh")
+    }
+    val sdk = providers.environmentVariable("ANDROID_HOME").map { File(it) }
+        .orElse(androidComponents.sdkComponents.sdkDirectory.map { it.asFile })
+    val javaHome = providers.environmentVariable("JEMREC_JAVA_HOME").orElse(
+        if (windowsBuild && Runtime.version().feature() == 21) System.getProperty("java.home") else ""
+    )
     inputs.dir(File(shellServerDir, "src"))
     inputs.file(File(shellServerDir, "build.sh"))
     // And what build.sh reads besides: the platform and build tools it may be
@@ -457,7 +471,7 @@ val buildShellServer = tasks.register<Exec>("buildShellServer") {
     // change to one kept the jar built before (audit, 2026-11-17).
     inputs.property("ANDROID_PLATFORM", providers.environmentVariable("ANDROID_PLATFORM").orElse("36"))
     inputs.property("BUILD_TOOLS", providers.environmentVariable("BUILD_TOOLS").orElse("36.0.0"))
-    inputs.property("JEMREC_JAVA_HOME", providers.environmentVariable("JEMREC_JAVA_HOME").orElse(""))
+    inputs.property("JEMREC_JAVA_HOME", javaHome)
     inputs.property("JAVA_HOME", providers.environmentVariable("JAVA_HOME").orElse(""))
     inputs.property("JEMREC_JDK_MAJOR", providers.environmentVariable("JEMREC_JDK_MAJOR").orElse("21"))
     // And the files themselves, found as build.sh finds them: an SDK update
@@ -465,7 +479,6 @@ val buildShellServer = tasks.register<Exec>("buildShellServer") {
     // same number (review, 2026-11-18). A javac found on the PATH alone is
     // not followed: build.sh checks its major, which is what the bytes
     // depend on.
-    val sdk = providers.environmentVariable("ANDROID_HOME").orElse("${System.getProperty("user.home")}/Library/Android/sdk")
     val platform = providers.environmentVariable("ANDROID_PLATFORM").orElse("36")
     val buildTools = providers.environmentVariable("BUILD_TOOLS").orElse("36.0.0")
     inputs.files(sdk.zip(platform) { home, p -> File(home, "platforms/android-$p/android.jar") })
@@ -474,6 +487,11 @@ val buildShellServer = tasks.register<Exec>("buildShellServer") {
     inputs.files(sdk.zip(buildTools) { home, b -> File(home, "build-tools/$b/lib/d8.jar") })
         .withPropertyName("d8").optional()
     outputs.file(shellServerJar)
+    // The Android plugin's SDK directory provider is available at execution time.
+    doFirst {
+        environment("ANDROID_HOME", sdk.get().absolutePath)
+        environment("JEMREC_JAVA_HOME", javaHome.get())
+    }
 }
 
 val copyShellServer = tasks.register<Copy>("copyShellServer") {

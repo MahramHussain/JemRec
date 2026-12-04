@@ -39,7 +39,12 @@ OUT="$HERE/build"
 JAR="$HERE/jemrec-capture.jar"
 
 [ -f "$ANDROID_JAR" ] || { echo "missing $ANDROID_JAR" >&2; exit 1; }
-[ -x "$D8" ] || { echo "missing $D8" >&2; exit 1; }
+if [[ "$OSTYPE" == msys* ]]; then
+    D8_JAR="$SDK/build-tools/$BUILD_TOOLS/lib/d8.jar"
+    [ -f "$D8_JAR" ] || { echo "missing $D8_JAR" >&2; exit 1; }
+else
+    [ -x "$D8" ] || { echo "missing $D8" >&2; exit 1; }
+fi
 
 JAVAC=""
 for candidate in "${JEMREC_JAVA_HOME:+$JEMREC_JAVA_HOME/bin/javac}" \
@@ -77,13 +82,16 @@ public final class BuildConfig {
 }
 EOF
 
-find "$HERE/src" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
+# Native Windows Java and D8 read argument-file contents themselves. Paths
+# relative to this directory work without MSYS conversion or checkout paths.
+cd "$HERE"
+find src build/gen -name '*.java' -print | sed 's/.*/"&"/' > build/sources.txt
 echo "compiling $(wc -l < "$OUT/sources.txt" | tr -d ' ') files against android-$ANDROID_PLATFORM"
 
 # -nowarn because the fork deliberately calls deprecated and hidden APIs; that
 # is the entire technique, and a wall of warnings about it hides real problems.
 echo "javac: $JAVAC ($("$JAVAC" --version))"
-"$JAVAC" --release 17 -nowarn -cp "$ANDROID_JAR" -d "$OUT/classes" "@$OUT/sources.txt"
+"$JAVAC" --release 17 -nowarn -cp "$ANDROID_JAR" -d build/classes @build/sources.txt
 
 # d8 writes the jar itself when --output names one. Not a shortcut: it stamps
 # the classes.dex entry with the epoch, so the same classes give the same bytes
@@ -91,7 +99,20 @@ echo "javac: $JAVAC ($("$JAVAC" --version))"
 # time, which made every APK differ in this one asset and would have failed
 # F-Droid's reproducible-build check for no reason a person would ever find.
 echo "dexing with build-tools $BUILD_TOOLS"
-find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
-"$D8" --lib "$ANDROID_JAR" --min-api 31 --output "$JAR" @"$OUT/classes.txt"
+find build/classes -name '*.class' > build/classes.txt
+if [[ "$OSTYPE" == msys* ]]; then
+    # Run the same D8 entry point as d8.bat with the selected JDK, without
+    # passing paths through cmd.exe's argument parser.
+    "${JAVAC%/*}/java" -Xmx1024M -Xss1m -cp "$(cygpath -am "$D8_JAR")" \
+        com.android.tools.r8.D8 --lib "$(cygpath -am "$ANDROID_JAR")" \
+        --min-api 31 --output jemrec-capture.jar @build/classes.txt
+else
+    "$D8" --lib "$ANDROID_JAR" --min-api 31 --output "$JAR" @build/classes.txt
+fi
 
-echo "built $JAR ($(wc -c < "$JAR" | tr -d ' ') bytes, sha256 $(shasum -a 256 "$JAR" | cut -c1-16)...)"
+if command -v sha256sum >/dev/null 2>&1; then
+    checksum="$(sha256sum < "$JAR")"
+else
+    checksum="$(shasum -a 256 < "$JAR")"
+fi
+echo "built $JAR ($(wc -c < "$JAR" | tr -d ' ') bytes, sha256 ${checksum:0:16}...)"

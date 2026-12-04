@@ -22,6 +22,29 @@ android-36's `android.jar` - pinned because the jar's bytes depend on it; one
 jar runs on Android 12 and later - and Gradle runs that script as part of every
 build and packages the jar as an app asset.
 
+**Windows.** Install Git for Windows, select JDK 21 as Android Studio's Gradle JDK, and set
+`JAVA_HOME` to JDK 21 in the PowerShell session that launches the wrapper.
+To keep that setting for future terminals, set it in Windows user environment
+variables and open a new terminal. Run `.\gradlew.bat --version` to check
+the JVM and `.\gradlew.bat assembleDebug` to build the APK at
+`app/build/outputs/apk/debug/app-debug.apk`.
+
+Gradle runs Git Bash from the standard Program Files installation. Set
+`JEMREC_BASH` to Git's `bin/bash.exe` for a custom install. The daemon uses
+`ANDROID_HOME` when set, otherwise it uses Gradle's SDK directory, which
+supports the local `sdk.dir` setting created by Android Studio. When running
+`shellserver/build.sh` directly from Git Bash, set `ANDROID_HOME` to your SDK.
+On Windows the Gradle task uses its own JDK 21 for the daemon when available.
+Set `JEMREC_JAVA_HOME` to select a separate JDK 21 for the daemon.
+
+Git checks out the daemon build script with LF line endings. The script uses
+relative paths in compiler argument files and invokes the pinned D8 JAR with
+Java on Windows. It uses the SDK's D8 launcher on Linux and macOS.
+
+Android Studio sync can request `gradle-9.9.3-src.zip` from Gradle's
+distribution repository. Its published SHA-256 is pinned in
+`gradle/verification-metadata.xml` independently of the wrapper's binary ZIP.
+
 The release build is shrunk with R8 and the debug build is not. Measured on
 0.4, the unshrunk APK was 38 MB of which this app's own code was 0.2 MB; the
 rest was libraries shipped whole, and a third of it was nothing but their
