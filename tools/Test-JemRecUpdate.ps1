@@ -14,6 +14,7 @@ try {
         $gradleArguments += @(
             ':app:testDebugUnitTest',
             '--tests', '*.calls.VoipTest',
+            '--tests', '*.calls.BotimCallNotesTest',
             '--tests', '*.contract.PackageQueriesTest',
             '--tests', '*.recordings.FileNamesTest',
             '--tests', '*.ui.screens.SettingsScreenshots.messengerCallsBeforeAndroid14',

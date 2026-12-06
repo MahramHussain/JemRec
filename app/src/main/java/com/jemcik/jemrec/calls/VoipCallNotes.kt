@@ -83,7 +83,7 @@ internal object VoipCallNotes {
 
     /** From the listener: a notification was posted. Kept only if it is a
      *  call notification of a messenger whose calls are recorded. */
-    fun observe(context: Context, pkg: String, postTime: Long, notification: Notification) {
+    fun observe(context: Context, pkg: String, id: Int, postTime: Long, notification: Notification) {
         if (!enabled(context) || pkg !in VoipApps.enabled(context)) return
         val extras = notification.extras ?: return
         if (extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("MediaStyle") == true) return
@@ -93,7 +93,12 @@ internal object VoipCallNotes {
         // constant is compiled in as that string. So read on every version.
         @SuppressLint("InlinedApi")
         val callType = extras.getInt(Notification.EXTRA_CALL_TYPE, 0)
-        val runningCall = notification.flags and ONGOING_SERVICE == ONGOING_SERVICE
+        val botim = pkg == VoipApps.BOTIM_PACKAGE
+        val runningCall = if (botim) {
+            (id == BOTIM_RING || id == BOTIM_ONGOING) && notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0
+        } else {
+            notification.flags and ONGOING_SERVICE == ONGOING_SERVICE
+        }
         val isCall = notification.category == Notification.CATEGORY_CALL ||
             callType != 0 || extras.containsKey(Notification.EXTRA_CALL_PERSON) ||
             notification.fullScreenIntent != null || runningCall
@@ -107,19 +112,49 @@ internal object VoipCallNotes {
             }
         }.getOrNull()
         val label = VoipApps.byPackage(pkg)?.label
+        val title = clean(extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), label)
+        val botimStatus = if (botim && title != null) botimStatus(context, title) else null
         val name = clean(person?.name?.toString(), label)
-            ?: clean(extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), label)
-            ?: clean(extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(), label)
+            ?: title?.takeIf { botimStatus == null }
+            ?: if (botim) null else clean(extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(), label)
         val incoming = when (callType) {
             Notification.CallStyle.CALL_TYPE_INCOMING, Notification.CallStyle.CALL_TYPE_SCREENING -> true
             Notification.CallStyle.CALL_TYPE_ONGOING -> null
-            else -> if (notification.fullScreenIntent != null) true else null
+            else -> when {
+                botimStatus == "bot_outgoing_call" -> null
+                botim && id == BOTIM_RING -> true
+                notification.fullScreenIntent != null -> true
+                else -> null
+            }
         }
         // What kind of notification, never what it says: a caller's name does
         // not belong in the log.
         Log.i(TAG, "voip-notes: $pkg call notification, type=$callType fullScreen=" +
             "${notification.fullScreenIntent != null} name=${if (name != null) "yes" else "no"}")
         remember(context, Note(pkg, postTime, name, incoming))
+    }
+
+    // BOTIM 3.38.1 posts ringing and active calls under these IDs. Its ringing
+    // notification can omit the full-screen intent. The title carries the name
+    // or a status placeholder, and the body describes the call.
+    private const val BOTIM_RING = 1030
+    private const val BOTIM_ONGOING = 1028
+    private val botimStatuses = mapOf(
+        "bot_incoming_call" to "Incoming",
+        "bot_outgoing_call" to "Outgoing",
+        "send_voicecall_title" to "Voice Call",
+        "send_videocall_title" to "Video Call",
+    )
+
+    @SuppressLint("DiscouragedApi")
+    private fun botimStatus(context: Context, title: String): String? {
+        val pkg = VoipApps.BOTIM_PACKAGE
+        val resources = runCatching { context.packageManager.getResourcesForApplication(pkg) }.getOrNull()
+        return botimStatuses.entries.firstOrNull { (key, fallback) ->
+            val id = resources?.getIdentifier(key, "string", pkg) ?: 0
+            val localized = if (id != 0) resources?.getString(id)?.trim() else null
+            title.equals(fallback, ignoreCase = true) || title.equals(localized, ignoreCase = true)
+        }?.key
     }
 
     /** A name, unless it is empty or names the app - "Viber", "Ongoing

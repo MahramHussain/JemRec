@@ -92,7 +92,7 @@ class DebugNotificationCleaner : NotificationListenerService() {
         sbn ?: return
         hideIfDebug(sbn)
         sbn.notification?.let { n ->
-            runCatching { VoipCallNotes.observe(this, sbn.packageName, sbn.postTime, n) }
+            runCatching { VoipCallNotes.observe(this, sbn.packageName, sbn.id, sbn.postTime, n) }
                 .onFailure { Log.w(TAG, "voip-notes: could not read a call notification", it) }
         }
     }

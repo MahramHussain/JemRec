@@ -37,6 +37,7 @@ import com.jemcik.jemrec.recordings.DaemonFile
 object VoipApps {
 
     private const val KEY = "voip_apps"
+    internal const val BOTIM_PACKAGE = "im.thebot.messenger"
 
     /**
      * A messenger: its package, what it is called - in the ask-first
@@ -95,7 +96,7 @@ object VoipApps {
         App("com.google.android.apps.googlevoice", "Google Voice", "gvoice"),
         App("us.zoom.videomeetings", "Zoom", "zoom", note = ZOOM_ORIGINAL_SOUND),
         App("com.tencent.mm", "WeChat", "wechat", note = WECHAT_SHARED_SOUND),
-        App("im.thebot.messenger", "BOTIM", "botim"),
+        App(BOTIM_PACKAGE, "BOTIM", "botim"),
     )
 
     /*
