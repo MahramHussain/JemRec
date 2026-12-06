@@ -76,6 +76,25 @@ class AnswerTestCallTest {
         return said.singleOrNull()
     }
 
+    /** The machine's push - switched on, or a setting of it changed -
+     *  brings the recorder the greeting first: with the machine off, the
+     *  keep-alive does not keep it in step (SettingsSync.stale; 1.14's
+     *  review round 1). The switch itself waits for the screen's checks;
+     *  its push is this one. */
+    @Test fun thePushSendsTheGreetingFirst() {
+        Greeting.save(context, ByteArray(9_600))
+        AnsweringMachine.setEnabled(context, true)
+        try {
+            controller.setLongest(60)
+            eventually("the machine's settings to be sent") { recorder.heard.any { it.key == "N" } }
+            val keys = recorder.heard.map { it.key }.filter { it.startsWith("G") || it == "N" }
+            assertEquals(listOf("GQ", "GP", "N"), keys)
+        } finally {
+            AnsweringMachine.setEnabled(context, false)
+            Greeting.delete(context)
+        }
+    }
+
     @Test fun aBadNumber() = assertEquals("that number cannot be dialled", armedWith("TEST bad-number"))
 
     @Test fun anEmergencyNumber() =
@@ -315,6 +334,70 @@ class AnswerTestCallTest {
         eventually("the result read") { AnswerDiagnostics.results(context)["2G"] != null }
         eventually("the caller asked") { screen.state.value.askHeard == "2G" }
         assertFalse(said.toString(), said.any { "no test call came" in it })
+    }
+
+    /**
+     * A test whose recording stopped (1.15): filed as such for the Messages
+     * row, and the caller not asked whether they heard the greeting - it was
+     * not played into a dead recording, and a No would have moved the
+     * greeting's route, which is not what failed. A Redmi Note 10T's test in
+     * stereo said only INCONCLUSIVE (discussion #74, 2026-12-03).
+     */
+    @Test fun aTestWhoseRecordingStoppedIsFiledAndAsksNothing() {
+        AnswerDiagnostics.noteTestArmed(context, true, System.currentTimeMillis() - 10 * 60_000L)
+        recorder.replies["XR"] = "RESULT 1 state=done route=-1 realms=0 audioms=0 tone=0 tonechunks=0 mute=1" +
+            " voice=13 played=-1 wifi=0 mixer=0 lost=1 aftersound=-1 form=stereo"
+        val screen = opened(scope)
+        eventually("the result read") { AnswerDiagnostics.results(context)["VoLTE"] != null }
+        assertEquals(AnswerDiagnostics.Verdict.INCONCLUSIVE, AnswerDiagnostics.results(context)["VoLTE"])
+        assertEquals(
+            AnswerDiagnostics.Messages(AnswerDiagnostics.MessageCheck.STOPPED, "stereo"),
+            AnswerDiagnostics.messagesResults(context)["VoLTE"],
+        )
+        eventually("the test over") { screen.state.value.test == null }
+        assertNull(screen.state.value.askHeard)
+        assertNull(AnswerDiagnostics.pendingTest(context))
+        assertEquals(AnsweringMachine.ROUTE_MUSIC, AnsweringMachine.route(context))
+        assertEquals(
+            AnswerDiagnostics.MessageCheck.STOPPED,
+            screen.state.value.messages["VoLTE"]?.check,
+        )
+    }
+
+    /** Nothing from the caller after the beep: filed, and the caller still
+     *  asked about the greeting - a separate fact. A recorder before 1.15
+     *  says nothing of it, and nothing is filed. */
+    @Test fun aTestWithNothingAfterTheBeepIsFiled() {
+        AnswerDiagnostics.noteTestArmed(context, true, System.currentTimeMillis() - 10 * 60_000L)
+        recorder.replies["XR"] = "$passed lost=0 aftersound=0 form=stereo"
+        val screen = opened(scope)
+        eventually("the caller asked") { screen.state.value.askHeard == "2G" }
+        assertEquals(
+            AnswerDiagnostics.Messages(AnswerDiagnostics.MessageCheck.NONE, "stereo"),
+            AnswerDiagnostics.messagesResults(context)["2G"],
+        )
+    }
+
+    /** A stop filed, then a newer test of that type that ran through but
+     *  heard nothing to judge (an outgoing one): the stop is not kept, so
+     *  the Messages row does not go on saying it (1.15's review). */
+    @Test fun aNewerTestThatRanThroughDropsTheStop() {
+        AnswerDiagnostics.recordMessages(
+            context, "2G", AnswerDiagnostics.Messages(AnswerDiagnostics.MessageCheck.STOPPED, "stereo"), "1",
+        )
+        AnswerDiagnostics.noteTestArmed(context, false, System.currentTimeMillis() - 10 * 60_000L)
+        recorder.replies["XR"] = "$passed lost=0 aftersound=0 form=stereo"
+        opened(scope)
+        eventually("the result read") { AnswerDiagnostics.results(context)["2G"] != null }
+        assertNull(AnswerDiagnostics.messagesResults(context)["2G"])
+    }
+
+    @Test fun aRecorderBeforeTheCheckFilesNoMessages() {
+        AnswerDiagnostics.noteTestArmed(context, true, System.currentTimeMillis() - 10 * 60_000L)
+        recorder.replies["XR"] = passed
+        opened(scope)
+        eventually("the result read") { AnswerDiagnostics.results(context)["2G"] != null }
+        assertTrue(AnswerDiagnostics.messagesResults(context).isEmpty())
     }
 
     /** A test call Telecom marked as on Wi-Fi is Wi-Fi Calling's result, not
@@ -1622,7 +1705,7 @@ class AnswerTestCallTest {
         eventually("recording") { screen.state.value.recordingTake }
         screen.stopTake()
         eventually("logged") { said.any { "pick up the answering machine" in it } }
-        assertEquals(listOf("the recorder will get the new greeting when it next restarts"), told.toList())
+        assertEquals(listOf("the recorder will get the new greeting once the answering machine is on"), told.toList())
     }
 
     /** A delete the recorder missed is said: it answered calls with the
@@ -1633,7 +1716,7 @@ class AnswerTestCallTest {
         val told = CopyOnWriteArrayList<String>()
         val screen = AnswerController(context, scope, { said += it }, tell = { told += it })
         screen.deleteGreeting()
-        eventually("told") { told.any { "drop the greeting when it next restarts" in it } }
+        eventually("told") { told.any { "drop the greeting ${com.jemcik.jemrec.recorder.SettingsSync.NEXT_CHECK}" in it } }
     }
 
     /** A setting that did not reach the recorder is told on this screen, and

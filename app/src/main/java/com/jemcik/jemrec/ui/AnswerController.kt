@@ -12,6 +12,8 @@ import com.jemcik.jemrec.calls.CallTracking
 import com.jemcik.jemrec.capture.CaptureDaemon
 import com.jemcik.jemrec.recorder.DaemonClient
 import com.jemcik.jemrec.recorder.DaemonClient.TestArming
+import com.jemcik.jemrec.recorder.SettingsSync
+import com.jemcik.jemrec.recordings.MonoCallsSetting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +69,10 @@ data class AnswerUi(
     val results: Map<String, AnswerDiagnostics.Verdict> = emptyMap(),
     /** Why an update cleared test results here, until a test is filed. */
     val cleared: AnswerDiagnostics.Cleared? = null,
+    /** What each call type's last test showed of a message's recording,
+     *  and the types whose last test went through the mixer. */
+    val messages: Map<String, AnswerDiagnostics.Messages> = emptyMap(),
+    val mixer: Set<String> = emptySet(),
     /** A test call: "arming" (the recorder asked), "armed", "running" or
      *  null; and until when it is armed. */
     val test: String? = null,
@@ -84,7 +90,9 @@ data class AnswerUi(
     val blocked: String?
         get() = when {
             stageOne == null -> "Run the checks below first"
-            !stageOne.possible -> stageOne.problem
+            // Which check failed is on the Checks row below, in full: said
+            // here too, it took four lines of a switch row (1.14).
+            !stageOne.possible -> "This phone failed the checks below"
             !callTracking -> "Needs exact call tracking, in Settings"
             greetingSeconds == null -> "Record a greeting first"
             else -> null
@@ -179,14 +187,20 @@ class AnswerController(
                 stageOne = AnswerDiagnostics.stageOne(app),
                 results = AnswerDiagnostics.results(app),
                 cleared = AnswerDiagnostics.cleared(app),
+                messages = AnswerDiagnostics.messagesResults(app),
+                mixer = AnswerDiagnostics.mixerTypes(app),
             )
         }
     }
 
-    /** [ui] with the results as stored now, and why an update cleared any:
-     *  the two read together wherever the results are. */
+    /** [ui] with the results as stored now, why an update cleared any, and
+     *  what the tests showed of a message: read together wherever the
+     *  results are. */
     private fun withResults(ui: AnswerUi, results: Map<String, AnswerDiagnostics.Verdict> = AnswerDiagnostics.results(app)) =
-        ui.copy(results = results, cleared = AnswerDiagnostics.cleared(app))
+        ui.copy(
+            results = results, cleared = AnswerDiagnostics.cleared(app),
+            messages = AnswerDiagnostics.messagesResults(app), mixer = AnswerDiagnostics.mixerTypes(app),
+        )
 
     /**
      * How a take made past its screen ended, when not as a greeting, kept
@@ -265,11 +279,18 @@ class AnswerController(
 
     /** The machine's settings sent to the recorder: told if they did not
      *  reach it, when [asked] by a tap here; only logged otherwise (the
-     *  checks run on opening, a take whose upload was told already). */
-    private fun push(asked: Boolean = true, on: CoroutineScope = scope) {
-        on.launch {
-            if (!CaptureDaemon.setAnswering(app)) {
-                val words = "the recorder will pick up the answering machine when it next restarts"
+     *  checks run on opening, a take whose upload was told already). Past
+     *  the screen: a send can wait for another's (DaemonClient's
+     *  settingSends), and JemRec closed from Recents meanwhile took the
+     *  waiting send with it (1.14's review round 2). */
+    private fun push(asked: Boolean = true) {
+        outliving.launch {
+            // The greeting first, as every push sends them: with the machine
+            // off it is not kept in step (SettingsSync.stale), so switched on
+            // the recorder has it before it can play it.
+            val synced = !AnsweringMachine.enabled(app) || CaptureDaemon.syncGreeting(app)
+            if (!CaptureDaemon.setAnswering(app) || !synced) {
+                val words = "the recorder will pick up the answering machine ${SettingsSync.NEXT_CHECK}"
                 if (asked) told(words) else say(words)
             }
         }
@@ -448,10 +469,15 @@ class AnswerController(
                 // screen, which showed it in red as a fault of the greeting -
                 // it is saved, and shown - and kept it after the recorder,
                 // restarted, had it.
-                if (!sent) tell("the recorder will get the new greeting when it next restarts")
+                // On, the keep-alive sends it again; off, it is sent as the
+                // machine is switched on (push), not kept in step before.
+                if (!sent) {
+                    val whenSent = if (AnsweringMachine.enabled(app)) SettingsSync.NEXT_CHECK else "once the answering machine is on"
+                    tell("the recorder will get the new greeting $whenSent")
+                }
                 // Told once: a recorder that missed the greeting misses the
-                // settings too. Past the screen, as the take is.
-                push(asked = sent, on = outliving)
+                // settings too.
+                push(asked = sent)
             }
             // Not sent - the recorder restarted, a socket cut, the wait out:
             // no word of the voice, which "Nothing was heard" blamed.
@@ -615,14 +641,16 @@ class AnswerController(
         Greeting.delete(app)
         AnsweringMachine.setEnabled(app, false)
         _state.update { it.copy(greetingSeconds = null, enabled = false) }
-        scope.launch {
+        // Past the screen, as push is.
+        outliving.launch {
             val dropped = CaptureDaemon.syncGreeting(app)
             val off = CaptureDaemon.setAnswering(app)
-            // Missed, the recorder keeps the deleted greeting until it next
-            // takes JemRec's settings - at its next start (Revive's
-            // pushMode). It answers no call meanwhile: the app gives it no
+            // Missed, the recorder keeps the deleted greeting until the next
+            // keep-alive run drops it (SettingsSync: a greeting gone is
+            // compared with the machine off too) or its next start
+            // (pushMode). It answers no call meanwhile: the app gives it no
             // go-ahead without a greeting (AnsweringMachine.decide).
-            if (!dropped || !off) tell("the recorder will drop the greeting when it next restarts")
+            if (!dropped || !off) tell("the recorder will drop the greeting ${SettingsSync.NEXT_CHECK}")
         }
     }
 
@@ -847,9 +875,15 @@ class AnswerController(
     private fun finishTest(result: Map<String, String>) {
         val type = AnswerDiagnostics.callType(result["voice"]?.toIntOrNull() ?: -1, result["wifi"]?.toIntOrNull() ?: -1)
         val verdict = AnswerDiagnostics.verdict(result)
+        val messages = AnswerDiagnostics.messages(
+            result, _state.value.testIncoming, if (MonoCallsSetting.of(app)) "mono" else "stereo",
+        )
         // Only someone who called can say. An outgoing test reached a
-        // machine; its verdict is the measurements'.
-        val asking = if (_state.value.testIncoming && verdict != AnswerDiagnostics.Verdict.FAILS) type else null
+        // machine; its verdict is the measurements'. Nor after the recording
+        // stopped: the greeting was not played into it, or cut short, and a
+        // No would move the greeting's route, which is not what failed.
+        val stopped = messages?.check == AnswerDiagnostics.MessageCheck.STOPPED
+        val asking = if (_state.value.testIncoming && verdict != AnswerDiagnostics.Verdict.FAILS && !stopped) type else null
         // Taken elsewhere first: shown here, not acted on twice
         // (followOther).
         if (!AnswerDiagnostics.takeArmedTest(app, _state.value.testUntil, asking)) {
@@ -861,12 +895,16 @@ class AnswerController(
         // test played no greeting: as before, the app's route counts as the
         // one tested.
         AnswerDiagnostics.record(app, type, verdict, mixer = result["mixer"] == "1")
+        AnswerDiagnostics.recordMessages(app, type, messages, result["lost"])
+        if (stopped) told("the recording stopped during the test call, so a message could be cut short or lost")
         if (verdict == AnswerDiagnostics.Verdict.FAILS) {
             // A microphone that would not mute is this phone's, whichever way
-            // the greeting goes: no reason to try the other.
+            // the greeting goes: no reason to try the other. Said after a
+            // stop too (1.15's review). The route is not moved for a greeting
+            // a stopped recording cut short: that is not the route failing.
             if (result["mute"] == "0") {
                 told("the microphone did not stay muted, so the caller would hear the room")
-            } else {
+            } else if (!stopped) {
                 tryTheOtherRoute(type, ::told)
             }
         }
@@ -985,17 +1023,19 @@ class AnswerController(
     fun copyReport() {
         val text = AnswerDiagnostics.report(
             AnswerDiagnostics.rawStageOne(app), AnswerDiagnostics.results(app), AnsweringMachine.route(app),
-            appVersion(app), AnswerDiagnostics.mixerTypes(app),
+            appVersion(app), AnswerDiagnostics.mixerTypes(app), AnswerDiagnostics.messagesResults(app),
         )
         reportToClipboard(app, "JemRec answering machine report", text)
     }
 
-    private companion object {
+    internal companion object {
         /** How often a take being recorded looks for a call. */
         private const val CALL_LOOK_MS = 500L
 
-        /** For what has to reach the recorder after the screen is gone. */
-        val outliving = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        /** For what has to reach the recorder after the screen is gone.
+         *  The screen tests let each test's sends end before the next
+         *  (ScreenTest.stopViewModels). */
+        internal val outliving = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         const val TAG = "JemRec"
         /** The recorder's three seconds to answer a test, its wait of up to
