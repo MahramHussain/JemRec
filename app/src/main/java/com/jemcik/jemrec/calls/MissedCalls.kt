@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.core.content.edit
 import com.jemcik.jemrec.DeepLink
 import com.jemcik.jemrec.Prefs
+import com.jemcik.jemrec.R
 import com.jemcik.jemrec.capture.AfterCallReceiver
 import com.jemcik.jemrec.capture.CaptureDaemon
 import java.text.SimpleDateFormat
@@ -95,10 +96,10 @@ internal object MissedCalls {
         // A daemon that cannot be asked cannot vouch for anything, so the
         // check waits for one that can - the recorder-down alert covers the
         // meantime, and the calls it missed are reported once it is back.
-        val pending = CaptureDaemon.listPendingOrNull(context) ?: return
+        val listing = CaptureDaemon.listingOrNull(context) ?: return
         val now = System.currentTimeMillis()
         val calls = CallLogLookup.answeredCallsSince(context, maxOf(covered, now - CallLedger.KEEP_MS))
-        val missed = unrecorded(calls, CallLedger.read(context), CallMatch.pendingRecorded(pending), covered, now)
+        val missed = unrecorded(calls, CallLedger.read(context), CallMatch.pendingRecorded(listing.held, listing.open), covered, now)
         if (missed.isEmpty()) return
         Log.w(TAG, "missed: ${missed.size} call(s) with no recording: ${missed.joinToString { it.at.toString() }}")
         missed.forEach { CallLedger.noteReported(context, it.at) }
@@ -114,7 +115,8 @@ internal object MissedCalls {
      * call that began while it was running - call waiting puts the second
      * call into the first one's recording (CallMatch.accounted). A pending
      * one ([pending], length unknown) accounts by its start only; one joined
-     * mid-call, for the call it began during, either way.
+     * mid-call, for the call it began during, either way; one still open,
+     * for the call up at its start and every one begun since.
      */
     internal fun unrecorded(
         calls: List<CallLogLookup.LoggedCall>,
@@ -124,7 +126,9 @@ internal object MissedCalls {
         now: Long,
     ): List<CallLogLookup.LoggedCall> {
         // A call the rules left out was recorded and thrown away on purpose.
-        val accounted = CallMatch.accounted(ledger.accounted + pending, calls, { it.at }, { it.seconds }, { it.incoming })
+        val accounted = CallMatch.accounted(
+            ledger.accounted + pending, calls, { it.at }, { it.seconds }, { it.incoming }, { it.logged },
+        )
         return calls.filter { call ->
             call.at > coveredSince &&
                 call.seconds >= MIN_SECONDS &&
@@ -166,7 +170,7 @@ internal object MissedCalls {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(
                 Notification.Builder(context, AfterCall.PROBLEM_CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.stat_notify_error)
+                    .setSmallIcon(R.drawable.ic_notify_warning)
                     .setContentTitle(title)
                     .build(),
             )

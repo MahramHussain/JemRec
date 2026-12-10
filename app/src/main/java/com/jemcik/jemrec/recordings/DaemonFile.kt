@@ -3,15 +3,18 @@ package com.jemcik.jemrec.recordings
 /**
  * What the name of one of the recorder's files says, read in one place.
  *
- *   jemrec_rec_<ms>[_early<ms>][_msg<ms>|_msgnone|_msgfail][_from<ms>][_joined]_<in|out>.dat
+ *   jemrec_rec_<ms>[_early<ms>|_test<ms>][_byuser][_msg<ms>|_msgnone|_msgfail][_from<ms>][_joined]_<in|out>.dat
  *   jemrec_rec_<ms>[_early<ms>][_in|_out]_voip-<package>.dat
  *
  * The first a phone call's (the recorder's Checks.messageRecfile and
  * takenRecfile put a message's or a takeover's start just before the
- * direction), the second a messenger's (Checks.recfileTag: the way only where
+ * direction, "_byuser" ahead of a message's tag where the user's own Hang up
+ * ended it), the second a messenger's (Checks.recfileTag: the way only where
  * Telecom told it, Google Meet's); either "_early" where the recording ended
  * before the call (Checks.earlyRecfile); "_joined" where the recorder
- * began during the call, its way then only a guess (Checks.recfileTag). The
+ * began during the call, its way then only a guess (Checks.recfileTag);
+ * "_test" and its length for the answering machine's test call, kept for
+ * the app to note and delete (Checks.testRecfile, 1.16.1). The
  * tags are read only ahead of a
  * messenger's package, whose name may hold an underscore and "_msg1_" with
  * it. Pure.
@@ -37,12 +40,24 @@ internal data class DaemonFile(
      *  [incoming] is its guess, and the call is the one up at [start]
      *  (CallTracking.callsIn, SavePlan.decide). */
     val joined: Boolean = false,
+    /** A message the user's own Hang up ended, from "Taking a message": a
+     *  call they saw, so no Missed call (MissedCallNotice), and the Calls tab
+     *  says they hung up (CallLedger's "u"). */
+    val byUser: Boolean = false,
+    /** The answering machine's test call, and how long it lasted in ms:
+     *  nothing to keep (SavePlan.Drop.TEST_CALL). */
+    val testMs: Long? = null,
 ) {
+    /** Who ended the call during its greeting, for the log: the recorder's
+     *  word, [byUser]. */
+    val hungUpBy: String get() = if (byUser) "the user" else "the caller"
+
     sealed interface Message {
         /** Where the message starts, in ms from the capture's first sample. */
         data class Starts(val ms: Long) : Message
 
-        /** The caller hung up during the greeting. */
+        /** Hung up during the greeting: by the caller, or by the user's
+         *  own Hang up ([byUser]). */
         data object None : Message
 
         /** The greeting could not be played. */
@@ -53,9 +68,11 @@ internal data class DaemonFile(
         private val MESSAGE_TAG = Regex("_msg(\\d+|none|fail)_")
         private val TAKEN_TAG = Regex("_from(\\d+)_")
         private val JOINED_TAG = Regex("_joined_(?:in|out)\\.dat$")
+        private const val BY_USER_TAG = "_byuser_"
         /** Followed by the rest of the name, or by nothing in a messenger's,
          *  whose tags end where its package begins. */
         private val EARLY_TAG = Regex("^jemrec_rec_\\d+_early(\\d+)(?:_|$)")
+        private val TEST_TAG = Regex("^jemrec_rec_\\d+_test(\\d+)_")
 
         fun parse(name: String) = parse(name, name.substringBefore("_voip-"))
 
@@ -78,6 +95,8 @@ internal data class DaemonFile(
             },
             missedMs = EARLY_TAG.find(tags)?.groupValues?.get(1)?.toLongOrNull(),
             joined = JOINED_TAG.containsMatchIn(tags),
+            byUser = tags.contains(BY_USER_TAG),
+            testMs = TEST_TAG.find(tags)?.groupValues?.get(1)?.toLongOrNull(),
         )
 
         /**

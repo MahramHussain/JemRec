@@ -28,14 +28,16 @@ final class Calls {
 
     /**
      * Mid-call - recording, ringing with an answer on its way, or waiting on
-     * an ask-first answer - or a file being fetched: what a QUIT, or
-     * debugging off, waits out. A fetch cut short by the exit reads as a
-     * complete, shorter recording. Call with LOCK held.
+     * an ask-first answer - or a file being fetched, or a call's row being
+     * marked missed: what a QUIT, or debugging off, waits out. A fetch cut
+     * short by the exit is told from a finished one and fetched again
+     * (Wire.FETCH_LENGTH), the copy made twice; a mark cut short leaves the
+     * call answered (1.16's review). Call with LOCK held.
      */
     static boolean busyLocked() {
         AnswerMachine machine = Answering.answerMachine;
-        return CallDecisions.busy(activeRecording != null, callActive, fetches.get(),
-                machine == null ? null : machine.state());
+        return CallDecisions.busy(activeRecording != null, callActive, fetches.get() + marks.get(),
+                machine == null ? null : machine.state(), Answering.cutSettling());
     }
 
     /** The mode in force: one of CallDecisions.MODE_*, OFF until told
@@ -56,7 +58,8 @@ final class Calls {
     /** The phone call in progress was up already when this recorder began
      *  to watch (CallStates: its first state was off-hook, a ring over a
      *  call already up, or an idle with a phone call in Telecom and the
-     *  audio in a call): which way it went is not known, and the app matches its recording to the call up
+     *  audio in a call, or it was found off-hook on the SIMs at the watch's
+     *  start): which way it went is not known, and the app matches its recording to the call up
      *  at its start (the "_joined" tag, Checks.recfileTag). */
     static volatile boolean callJoined;
 
@@ -262,7 +265,7 @@ final class Calls {
                     // is named so too (Checks.earlyRecfile), first.
                     String base = rec.missedMs > 0 ? Checks.earlyRecfile(rec.name, rec.missedMs) : rec.name;
                     String renamed = Checks.messageRecfile(base, part.messageStart(), captureStartedAt, false,
-                            false);
+                            false, false);
                     if (file.renameTo(new File(Paths.REC_DIR, renamed))) {
                         Paths.syncNames();
                         Ln.i("answer: the call was taken; the message so far -> " + renamed);
@@ -285,62 +288,178 @@ final class Calls {
                 return;
             }
             rec.stop();
-            String name = rec.name;
-            CallDecisions.Ending ending = CallDecisions.ending(outcome != null, outcome != null && outcome.test,
-                    outcome != null && outcome.isMessage());
-            // Ended before the call did: said in the name, which every
-            // collector reads - the hang-up's, or a reconcile days later -
-            // for the app to say it stopped early (RecordingSession.Ending).
-            if (rec.missedMs > 0 && ending != CallDecisions.Ending.TEST) {
-                String early = Checks.earlyRecfile(name, rec.missedMs);
-                if (new File(Paths.REC_DIR, name).renameTo(new File(Paths.REC_DIR, early))) {
-                    name = early;
-                    Paths.syncNames();
-                } else {
-                    Ln.w("recording: could not name " + name + " as stopped early");
-                }
-            }
-            if (ending == CallDecisions.Ending.TEST) {
-                // A diagnostics test: what it showed is kept for 'X' 'R'; the
-                // recording is not the user's, and goes. The app is told when the
-                // call began, to account for it in the call log.
-                boolean gone = new File(Paths.REC_DIR, name).delete();
-                Ln.i("answer: test call over, its recording deleted -> " + gone);
-                activeRecording = null;
-                Wakes.wake(Wakes.ACTION_CALL_ENDED, rec.incoming, "", null,
-                        "--ez", "test", "true", "--el", "started", String.valueOf(rec.startedAt));
-                return;
-            }
-            if (outcome != null) {
-                // A message: named with where it starts, so whichever collector
-                // takes it - the hang-up's, or a reconcile days later - trims it
-                // the same way and knows it for a message. A call the user took
-                // over: theirs, an ordinary recording, from when they took it -
-                // or the caller's first words, if earlier; in Ask first, all of
-                // what they said Record to (see splitOffMessage).
-                boolean taken = ending == CallDecisions.Ending.TAKEN;
-                String renamed = taken
-                        ? Checks.takenRecfile(name, outcome.takenStart(), captureStartedAt)
-                        : Checks.messageRecfile(name, outcome.messageStart(), captureStartedAt, outcome.nothingLeft(),
-                                outcome.greetingFailed);
-                if (new File(Paths.REC_DIR, name).renameTo(new File(Paths.REC_DIR, renamed))) {
-                    name = renamed;
-                    Paths.syncNames();
-                } else {
-                    Ln.w("answer: could not name " + name + (taken ? " with where the call was taken" : " as a message"));
-                }
-                Ln.i(taken ? "answer: the user took the call - " + name + " is an ordinary recording"
-                        : "answer: message recorded -> " + name);
-            }
+            CallDecisions.Ending ending = endingOf(outcome);
+            String name = nameAtEnd(rec, outcome, ending);
             // ONLY NOW. LIST hides the active recording so the app never collects
             // a file that is still being written - and until stop() has returned,
             // it still is. Clearing this first, as it used to, opened a window in
             // which a list from the app's reconcile would have offered it a
             // truncated file, and a truncated file reads as a complete one.
             activeRecording = null;
+            if (ending == CallDecisions.Ending.TEST) {
+                // The app is still told when the call began: an app whose
+                // save does not know the name is gone by the next start.
+                Wakes.wake(Wakes.ACTION_CALL_ENDED, rec.incoming, name == null ? "" : name, null,
+                        "--ez", "test", "true", "--el", "started", String.valueOf(rec.startedAt));
+                return;
+            }
             // Now the file is complete and at rest, tell the app to come and get it.
-            Wakes.wake(Wakes.ACTION_CALL_ENDED, rec.incoming, name, rec.app);
+            Wakes.wake(Wakes.ACTION_CALL_ENDED, rec.incoming, name == null ? "" : name, rec.app);
         }
+    }
+
+    /** Whether the answering machine was taking a message - or a test call -
+     *  as Android's framework ended (endForRestart): handed to the fresh
+     *  recorder, which hangs that call up (FrameworkWatch.startSuccessor,
+     *  Answering.cutMessageStart). */
+    static volatile boolean messageAtRestart;
+
+    /**
+     * Android's framework ended under this process (FrameworkRestart): the
+     * recording in progress closed - listed, for the app to collect from the
+     * fresh recorder - and nothing else of a call's end: its wake, the
+     * answering machine's end and the missed-call mark each go through a
+     * service that went with the framework. Named as at a call's end
+     * (nameAtEnd), by the answering machine's call as it stands: a test
+     * call's for the app to drop (the restarted app no longer knows a test
+     * was armed), a message's with where it starts, a call taken over from
+     * when it was. A message still being taken is handed over: Android's
+     * audio restarts without its mute, and the fresh recorder mutes again
+     * and hangs that call up.
+     */
+    static void endForRestart() {
+        // Before the lock, which a call's end on the main looper may hold.
+        AnswerMachine machine = Answering.answerMachine;
+        AnswerMachine.Outcome outcome = restartOutcome(machine);
+        // Where the machine did not say: a test call still named as one,
+        // from what it keeps for any thread (answered, testCall and state
+        // are volatile).
+        boolean test = outcome != null ? outcome.test
+                : machine != null && machine.answeredThisCall() && machine.testing();
+        CallDecisions.Ending ending = CallDecisions.ending(outcome != null || test, test,
+                outcome != null && outcome.isMessage());
+        synchronized (LOCK) {
+            RecordingSession rec = activeRecording;
+            if (rec == null) {
+                Ln.i("framework: no recording to close");
+                return;
+            }
+            rec.stop();
+            String name = nameAtEnd(rec, outcome, ending);
+            activeRecording = null;
+            if (name != null) {
+                Ln.i("framework: closed " + name + " for the app to collect");
+            }
+        }
+    }
+
+    /** The answering machine's call as it stands, and whether it takes a
+     *  message (messageAtRestart), read on the main looper, where the
+     *  machine keeps it - the looper runs on through the framework's end
+     *  (FrameworkRestart.loopThrough). Null where the machine had no part
+     *  in the call, or did not answer in time (Hop.WAIT_MS): then a message
+     *  being taken is still handed over - its state is kept for any thread -
+     *  and the recording named as a call's the machine had no part in, a
+     *  test's excepted (endForRestart). */
+    private static @Nullable AnswerMachine.Outcome restartOutcome(@Nullable AnswerMachine machine) {
+        if (machine == null) {
+            return null;
+        }
+        AnswerMachine.Outcome outcome = null;
+        try {
+            outcome = Answering.onMain(machine::soFar);
+        } catch (Exception e) {
+            Ln.w("framework: the answering machine did not say how its call stands: " + e);
+        }
+        messageAtRestart = machine.takingMessage();
+        if (messageAtRestart) {
+            Ln.i("framework: the answering machine was taking a message; handed to the fresh recorder");
+        }
+        return outcome;
+    }
+
+    private static CallDecisions.Ending endingOf(@Nullable AnswerMachine.Outcome outcome) {
+        return CallDecisions.ending(outcome != null, outcome != null && outcome.test,
+                outcome != null && outcome.isMessage());
+    }
+
+    /**
+     * The name a stopped recording leaves with, by what the answering
+     * machine says of its call ([outcome], null where it had no part, and
+     * [ending] from it) - one rule at a call's end (stopRecording) and as
+     * Android's framework ends (endForRestart). A test's, for the app to
+     * drop. Any other stopped before its call, as stopped early; then a
+     * message, named with where it starts, so whichever collector takes it
+     * - the hang-up's, or a reconcile days later - trims it the same way and
+     * knows it for a message; a call the user took over, theirs, an
+     * ordinary recording from when they took it - or the caller's first
+     * words, if earlier; in Ask first, all of what they said Record to (see
+     * splitOffMessage). The name it has now; null for a test's that could
+     * not be named so, and was deleted. Call with LOCK held, the recording
+     * stopped.
+     */
+    private static @Nullable String nameAtEnd(RecordingSession rec, @Nullable AnswerMachine.Outcome outcome,
+                                              CallDecisions.Ending ending) {
+        if (ending == CallDecisions.Ending.TEST) {
+            return nameTest(rec);
+        }
+        String name = nameEarly(rec);
+        if (outcome == null) {
+            return name;
+        }
+        boolean taken = ending == CallDecisions.Ending.TAKEN;
+        String renamed = taken
+                ? Checks.takenRecfile(name, outcome.takenStart(), captureStartedAt)
+                : Checks.messageRecfile(name, outcome.messageStart(), captureStartedAt, outcome.nothingLeft(),
+                        outcome.greetingFailed, outcome.hungUpByUser());
+        if (new File(Paths.REC_DIR, name).renameTo(new File(Paths.REC_DIR, renamed))) {
+            name = renamed;
+            Paths.syncNames();
+        } else {
+            Ln.w("answer: could not name " + name + (taken ? " with where the call was taken" : " as a message"));
+        }
+        Ln.i(taken ? "answer: the user took the call - " + name + " is an ordinary recording"
+                : "answer: message recorded -> " + name);
+        return name;
+    }
+
+    /** A stopped recording that ended before its call did, said in its
+     *  name, which every collector reads - the hang-up's, or a reconcile
+     *  days later - for the app to say it stopped early
+     *  (RecordingSession.Ending). The name it has now. Call with LOCK held. */
+    private static String nameEarly(RecordingSession rec) {
+        String name = rec.name;
+        if (rec.missedMs > 0) {
+            String early = Checks.earlyRecfile(name, rec.missedMs);
+            if (new File(Paths.REC_DIR, name).renameTo(new File(Paths.REC_DIR, early))) {
+                Paths.syncNames();
+                return early;
+            }
+            Ln.w("recording: could not name " + name + " as stopped early");
+        }
+        return name;
+    }
+
+    /**
+     * A diagnostics test's recording, stopped: what the test showed is kept
+     * for 'X' 'R'; the recording is not the user's. Kept under a name that
+     * says so, with the call's length, for the app's save to note in its
+     * ledger and then delete, as every recording it drops: deleted here, the
+     * call read "Not recorded" in the Calls tab until the wake landed, and
+     * for a week where it never did - with a "Call not recorded" from the
+     * missed-call check (1.16.1's review). Its name now, or null where it
+     * could not be named so, and was deleted. Call with LOCK held.
+     */
+    private static @Nullable String nameTest(RecordingSession rec) {
+        String test = Checks.testRecfile(rec.name, System.currentTimeMillis() - rec.startedAt);
+        if (new File(Paths.REC_DIR, rec.name).renameTo(new File(Paths.REC_DIR, test))) {
+            Paths.syncNames();
+            Ln.i("answer: test call over, its recording left for the app to drop -> " + test);
+            return test;
+        }
+        boolean gone = new File(Paths.REC_DIR, rec.name).delete();
+        Ln.w("answer: test call over, its recording could not be named a test's, so deleted -> " + gone);
+        return null;
     }
 
     /** Call end handling. A recording that ran is finished and handed over; an
@@ -403,15 +522,24 @@ final class Calls {
         // finds the call over and is refused. Between the two, a recording
         // would start with nothing left to ever stop it: this end has already
         // happened, and the next one is a whole call away.
+        CallReport report;
         synchronized (LOCK) {
             callActive = false;
             endedSeq = callSeq;
             app = callVoipApp;
             callVoipApp = null;
             callAppIncoming = null;
-            wasRecording = activeRecording != null;
+            RecordingSession ending = activeRecording;
+            wasRecording = ending != null;
+            report = ending == null ? null : ending.report;
             if (wasRecording) {
                 stopRecording(outcome);
+            }
+            // Busy from here, under the lock that ends the call: a
+            // debugging-off or QUIT waiting on the call never finds the gap
+            // between its end and the mark's start (markMissed lets go).
+            if (outcome != null && outcome.missedByUser()) {
+                marks.incrementAndGet();
             }
         }
         if (outcome != null && outcome.test) {
@@ -431,7 +559,106 @@ final class Calls {
         if (CallDecisions.endWakes(wasRecording, recordingMode)) {
             Wakes.wake(Wakes.ACTION_CALL_ENDED, callIncoming, "", app);
         }
+        if (outcome != null) {
+            if (outcome.missedByUser()) {
+                markMissed(outcome, report);
+            } else {
+                // Whole, as the emulator checks wait for it (LogLinesTest).
+                Ln.i("missed: left answered in the call log: " + outcome.leftAnsweredBecause());
+            }
+        }
     }
+
+    /** MissedMark's effects: Android's own `content` run as a child, capped;
+     *  what came of it said in the call's [report] too, for Copy a report,
+     *  and kept with it while it is still the last call's. */
+    private static MissedMark.Effects missedEffects(@Nullable CallReport report) {
+        return new MissedMark.Effects() {
+            @Override
+            public @Nullable String read(String[] command) {
+                return Shell.readLines(MissedMark.RUN_CAP_MS, command);
+            }
+
+            @Override
+            public @Nullable String run(String[] command) {
+                return Shell.runCapped(MissedMark.RUN_CAP_MS, command);
+            }
+
+            @Override
+            public void sleep(long ms) {
+                Shell.sleep(ms);
+            }
+
+            @Override
+            public long now() {
+                return SystemClock.elapsedRealtime();
+            }
+
+            @Override
+            public void info(String line) {
+                Ln.i(line);
+            }
+
+            @Override
+            public void warn(String line) {
+                Ln.w(line);
+            }
+
+            @Override
+            public void report(String line) {
+                if (report == null) {
+                    return;
+                }
+                report.note(line);
+                if (Reports.lastReport == report) {
+                    Reports.keepReport(report);
+                }
+            }
+        };
+    }
+
+    /**
+     * A call the machine took and the user never did nor hung up
+     * (Outcome.missedByUser) - a message, a caller gone during the greeting,
+     * a greeting that could not play: its row in the phone's call log marked
+     * missed (MissedMark), on a thread of its own, as Telecom writes the row
+     * only once the call is over. Recorded or not: the call log is the
+     * phone's, whatever became of the recording. Counted in [marks] by the
+     * caller; let go of here, whatever comes of it.
+     */
+    private static void markMissed(AnswerMachine.Outcome outcome, @Nullable CallReport report) {
+        if (outcome.ringAt <= 0 || outcome.answeredAt <= 0 || outcome.ringWall <= 0) {
+            marks.decrementAndGet();
+            Ln.w("missed: the call's ring or answer time is unknown; its call log row is left as it is");
+            return;
+        }
+        // The ring on the wall clock, the log's, as it read then; the rest
+        // by the machine's own clock from there, which a time correction
+        // mid-call does not move (1.16's review). The row is written by the
+        // clock at the end: from the ring worked back from there too, where a
+        // correction set it back (review round 2).
+        long ringWall = outcome.ringWall;
+        long answeredWall = ringWall + (outcome.answeredAt - outcome.ringAt);
+        long endedWall = ringWall + (outcome.endedAt - outcome.ringAt);
+        long writtenFrom = MissedMark.writtenFrom(ringWall, outcome.wallAtEnd, outcome.endedAt - outcome.ringAt);
+        MissedMark.Effects effects = missedEffects(report);
+        try {
+            new Thread(() -> {
+                try {
+                    MissedMark.mark(effects, ringWall, answeredWall, endedWall, writtenFrom);
+                } finally {
+                    marks.decrementAndGet();
+                }
+            }, "jemrec-missed").start();
+        } catch (RuntimeException | OutOfMemoryError e) {
+            marks.decrementAndGet();
+            Ln.w("missed: could not start the mark: " + e);
+        }
+    }
+
+    /** Calls' rows being marked missed (markMissed), which QUIT and
+     *  debugging off wait out. */
+    static final AtomicInteger marks = new AtomicInteger();
 
     /** Fetches under way, which QUIT waits out. */
     static final AtomicInteger fetches = new AtomicInteger();

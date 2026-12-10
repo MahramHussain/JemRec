@@ -3,6 +3,7 @@ package com.jemcik.jemrec.recordings
 import com.jemcik.jemrec.recordings.DaemonFile.Message
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,6 +40,15 @@ class DaemonFileTest {
         assertFalse(DaemonFile.parse("jemrec_rec_${at}_out.dat").joined)
     }
 
+    /** The answering machine's test call (Checks.testRecfile, 1.16.1): its
+     *  length, and nothing else read into it. */
+    @Test fun aTestCallsName() {
+        assertEquals(file(incoming = true).copy(testMs = 41_250), DaemonFile.parse("jemrec_rec_${at}_test41250_in.dat"))
+        assertNull(DaemonFile.parse("jemrec_rec_${at}_in.dat").testMs)
+        // Only where the recorder puts it, just after the start.
+        assertNull(DaemonFile.parse("jemrec_rec_${at}_msg100_test5_in.dat").testMs)
+    }
+
     @Test fun aPhoneCallsName() {
         assertEquals(file(incoming = true), DaemonFile.parse("jemrec_rec_${at}_in.dat"))
         assertEquals(file(incoming = false), DaemonFile.parse("jemrec_rec_${at}_out.dat"))
@@ -51,6 +61,19 @@ class DaemonFileTest {
         assertEquals(file(incoming = true, message = Message.Failed), DaemonFile.parse("jemrec_rec_${at}_msgfail_in.dat"))
         // A start past what a Long holds is no start: not a message.
         assertEquals(file(incoming = true), DaemonFile.parse("jemrec_rec_${at}_msg99999999999999999999_in.dat"))
+    }
+
+    @Test fun aMessageTheUserHungUpsName() {
+        // As the recorder names it (ChecksTest.aMessageTheUserHungUpIsNamedSo).
+        assertEquals(
+            DaemonFile(at, true, Message.None, null, null, null, null, byUser = true),
+            DaemonFile.parse("jemrec_rec_${at}_byuser_msgnone_in.dat"),
+        )
+        val early = DaemonFile.parse("jemrec_rec_${at}_early9000_byuser_msg7400_in.dat")
+        assertTrue(early.byUser)
+        assertEquals(Message.Starts(7400), early.message)
+        assertEquals(9000L, early.missedMs)
+        assertFalse(DaemonFile.parse("jemrec_rec_${at}_msgnone_in.dat").byUser)
     }
 
     @Test fun aCallTakenOversName() {

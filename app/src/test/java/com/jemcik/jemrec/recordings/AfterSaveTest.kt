@@ -22,6 +22,7 @@ class AfterSaveTest {
             "missed-call check".takeIf { row.missedCheck },
             row.tell?.let { "tell $it" },
             "ledger empty".takeIf { row.noteEmpty },
+            "missed call".takeIf { row.missedCall },
             row.failing.takeIf { it != Failing.LEAVE }?.let { "failing $it" },
         ).joinToString(", ")
     }
@@ -56,7 +57,7 @@ class AfterSaveTest {
                 Kind.EMPTY to "log \"part: dropped empty F, a part of its call\", failing CLEAR",
                 Kind.GONE to "log \"part: F was collected already\", failing CLEAR",
                 Kind.BUSY to "log \"part: F is being saved by another collector\"",
-                Kind.SKIPPED to "log \"part: F was left out (the rules, or recording switched off)\", failing CLEAR",
+                Kind.SKIPPED to "log \"part: F was left out (the rules, recording switched off, or the answering machine's test call)\", failing CLEAR",
                 Kind.NOT_ANSWERED to "log \"part: F was never answered\", failing CLEAR",
                 Kind.GREETING_HANG_UP to "log \"part: F - the caller hung up during the greeting\", failing CLEAR",
                 Kind.GREETING_FAILED to "tell ${Tell.GREETING_FAILED}, failing CLEAR",
@@ -74,13 +75,31 @@ class AfterSaveTest {
                 Kind.EMPTY to "tell ${Tell.NO_AUDIO}, ledger empty",
                 Kind.GONE to "log \"monitor: F was collected already\"",
                 Kind.BUSY to "log \"monitor: F is being saved by the reconcile\"",
-                Kind.SKIPPED to "log \"monitor: F was left out (the rules, or recording switched off)\"",
+                Kind.SKIPPED to "log \"monitor: F was left out (the rules, recording switched off, or the answering machine's test call)\"",
                 Kind.NOT_ANSWERED to "log \"monitor: F was never answered\"",
-                Kind.GREETING_HANG_UP to "log \"monitor: F - the caller hung up during the greeting\"",
+                Kind.GREETING_HANG_UP to "log \"monitor: F - the caller hung up during the greeting\", missed call",
                 Kind.GREETING_FAILED to "tell ${Tell.GREETING_FAILED}",
                 Kind.FAILED to "tell ${Tell.REASON}",
             ),
             table,
+        )
+    }
+
+    /** The user's own Hang up during the greeting, as the recorder named
+     *  the file ("_byuser"): said as theirs, not the caller's (1.16). */
+    @Test fun theUsersOwnHangUpIsSaidAsTheirs() {
+        val file = "jemrec_rec_1796582686413_byuser_msgnone_in.dat"
+        assertEquals(
+            "monitor: $file - the user hung up during the greeting",
+            AfterSave.row(Kind.GREETING_HANG_UP, Collector.HANG_UP).log?.invoke(file),
+        )
+        assertEquals(
+            "part: $file - the user hung up during the greeting",
+            AfterSave.row(Kind.GREETING_HANG_UP, Collector.PART).log?.invoke(file),
+        )
+        assertEquals(
+            "reconcile: $file - the user hung up during the greeting",
+            AfterSave.row(Kind.GREETING_HANG_UP, Collector.RECONCILE).log?.invoke(file),
         )
     }
 
@@ -102,9 +121,9 @@ class AfterSaveTest {
                 Kind.EMPTY to "log \"reconcile: dropped empty F\", failing CLEAR",
                 Kind.GONE to "log \"reconcile: F was collected meanwhile\", failing CLEAR",
                 Kind.BUSY to "log \"reconcile: F is being saved already, leaving it\"",
-                Kind.SKIPPED to "log \"reconcile: F was left out (the rules, or recording switched off)\", failing CLEAR",
+                Kind.SKIPPED to "log \"reconcile: F was left out (the rules, recording switched off, or the answering machine's test call)\", failing CLEAR",
                 Kind.NOT_ANSWERED to "log \"reconcile: F was never answered\", failing CLEAR",
-                Kind.GREETING_HANG_UP to "log \"reconcile: F - hung up during the greeting\", failing CLEAR",
+                Kind.GREETING_HANG_UP to "log \"reconcile: F - the caller hung up during the greeting\", missed call, failing CLEAR",
                 Kind.GREETING_FAILED to "warn \"reconcile: F - the greeting could not be played\", tell GREETING_FAILED, failing CLEAR",
                 Kind.FAILED to "failing COUNT",
             ),

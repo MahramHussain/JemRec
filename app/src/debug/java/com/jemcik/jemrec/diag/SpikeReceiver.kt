@@ -15,6 +15,7 @@ import com.jemcik.jemrec.diag.ops.AudioCheckOp
 import com.jemcik.jemrec.diag.ops.BootstrapOp
 import com.jemcik.jemrec.diag.ops.CallButtonOp
 import com.jemcik.jemrec.diag.ops.CallReportOp
+import com.jemcik.jemrec.diag.ops.CallStatusOp
 import com.jemcik.jemrec.diag.ops.CheckOp
 import com.jemcik.jemrec.diag.ops.CodecRoomOp
 import com.jemcik.jemrec.diag.ops.ConnectOp
@@ -26,6 +27,7 @@ import com.jemcik.jemrec.diag.ops.ExecOp
 import com.jemcik.jemrec.diag.ops.FinishOp
 import com.jemcik.jemrec.diag.ops.ForgetKicksOp
 import com.jemcik.jemrec.diag.ops.GrantListenerOp
+import com.jemcik.jemrec.diag.ops.HangUpOp
 import com.jemcik.jemrec.diag.ops.EarpieceOp
 import com.jemcik.jemrec.diag.ops.KeepPairedOp
 import com.jemcik.jemrec.diag.ops.HideSettingsOp
@@ -33,6 +35,7 @@ import com.jemcik.jemrec.diag.ops.HoldSaveOp
 import com.jemcik.jemrec.diag.ops.ClearNotesOp
 import com.jemcik.jemrec.diag.ops.SeekCheckOp
 import com.jemcik.jemrec.diag.ops.M4aHashOp
+import com.jemcik.jemrec.diag.ops.MissedNoticeOp
 import com.jemcik.jemrec.diag.ops.MonitorOp
 import com.jemcik.jemrec.diag.ops.MonitorStopOp
 import com.jemcik.jemrec.diag.ops.PairNotifOp
@@ -133,6 +136,7 @@ class SpikeReceiver : BroadcastReceiver() {
                     "exec" -> ExecOp.run(appContext, intent)
                     "answer" -> AnswerOp.run(appContext, intent)
                     "talk" -> TalkOp.run(appContext, intent)
+                    "hangup" -> HangUpOp.run(appContext, intent)
                     "selftest" -> SelfTestOp.run(appContext, intent)
                     "callreport" -> CallReportOp.run(appContext, intent)
                     "voipanswer" -> VoipAnswerOp.run(appContext, intent)
@@ -183,6 +187,8 @@ class SpikeReceiver : BroadcastReceiver() {
                     "decoderpause" -> DecoderPauseOp.run(appContext, intent)
                     "codecroom" -> CodecRoomOp.run(appContext, intent)
                     "m4ahash" -> M4aHashOp.run(appContext, intent)
+                    "missednotice" -> MissedNoticeOp.run(appContext, intent)
+                    "callstatus" -> CallStatusOp.run(appContext, intent)
                     else -> report(appContext, "?", "unknown op '$op'")
                 }
             } catch (t: Throwable) {

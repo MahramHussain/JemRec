@@ -18,15 +18,19 @@ import android.util.Log
 import android.media.AudioManager
 import androidx.annotation.VisibleForTesting
 import com.jemcik.jemrec.DeepLink
+import com.jemcik.jemrec.R
 import com.jemcik.jemrec.calls.AfterCall
 import com.jemcik.jemrec.calls.AskButton
 import com.jemcik.jemrec.calls.CallButton
 import com.jemcik.jemrec.calls.CallButtonWindow
 import com.jemcik.jemrec.calls.CallLedger
+import com.jemcik.jemrec.calls.CallTracking
 import com.jemcik.jemrec.calls.RecordPrompt
+import com.jemcik.jemrec.calls.deleteChannelWhenSafe
 import com.jemcik.jemrec.recorder.BackgroundKill
 import com.jemcik.jemrec.recorder.CableWatch
 import com.jemcik.jemrec.recorder.DaemonLauncher
+import com.jemcik.jemrec.recorder.NetworkRevive
 import com.jemcik.jemrec.recorder.RecorderHealth
 import com.jemcik.jemrec.recorder.RecorderSwitch
 import com.jemcik.jemrec.recorder.ReviveLog
@@ -34,7 +38,9 @@ import com.jemcik.jemrec.recordings.AfterSave
 import com.jemcik.jemrec.recordings.CallParts
 import com.jemcik.jemrec.recordings.DaemonFile
 import com.jemcik.jemrec.recordings.LostMessages
+import com.jemcik.jemrec.recordings.RecordingLibrary
 import com.jemcik.jemrec.recordings.RecordingSaver
+import com.jemcik.jemrec.recordings.SavePlan
 import com.jemcik.jemrec.recordings.reactToCall
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -476,7 +482,11 @@ class CallMonitorService : Service() {
                         intent.getBooleanExtra(EXTRA_JOINED, false),
                     )
                     ACTION_CALL_ENDED -> {
-                        if (intent.getBooleanExtra(EXTRA_TEST, false)) {
+                        // A test call whose recording the recorder deleted -
+                        // one older than 1.16.1, or a rename that failed. A
+                        // newer one names its file a test's, and the save
+                        // notes it and deletes it (SavePlan.Drop.TEST_CALL).
+                        if (intent.getBooleanExtra(EXTRA_TEST, false) && intent.getStringExtra(EXTRA_RECFILE).isNullOrEmpty()) {
                             noteTestCall(intent.getLongExtra(EXTRA_STARTED, 0L), intent.getBooleanExtra(EXTRA_INCOMING, false))
                         }
                         onCallEnded(
@@ -953,8 +963,9 @@ class CallMonitorService : Service() {
         files.mapNotNull { DaemonFile.parse(it).start }.maxOrNull()?.let { cutSince(it) } ?: false
 
     /** A test call of the answering machine is over, its recording deleted
-     *  by the recorder: in the call log it is an answered call, which the
-     *  missed-call check and the Calls tab must not take for a lost one. */
+     *  by the recorder (one before 1.16.1, or a rename that failed): in the
+     *  call log it is an answered call, which the missed-call check and the
+     *  Calls tab must not take for a lost one. */
     private fun noteTestCall(started: Long, incoming: Boolean) {
         if (started <= 0) return
         val seconds = ((System.currentTimeMillis() - started) / 1000).toInt().coerceAtLeast(0)
@@ -1301,11 +1312,51 @@ class CallMonitorService : Service() {
         callApp = null
 
         // Switched off after the daemon had already started (automatic): drop it.
-        val switchedOff = !recfile.isNullOrBlank() && !RecorderSwitch.isOn(this)
+        // Not a file whose name says its fate - the answering machine's test
+        // call, a message whose greeting failed or was hung up: the saver
+        // drops it for that first, and each is told as on any collection - a
+        // Missed call for a caller who hung up at the greeting, the
+        // greeting's failure as an alert, a test call not at all
+        // (SavePlan.fateInName; the review of round 5's fixes).
+        val switchedOff = !recfile.isNullOrBlank() && !RecorderSwitch.isOn(this) &&
+            SavePlan.fateInName(DaemonFile.parse(recfile)) == null
         if (switchedOff) {
             Log.i(TAG, "monitor: recorder is off, discarding $recfile")
             launchRecording {
+                // A phone call's noted first, as every drop is (RecordingSaver.
+                // dropFromDaemon): a process killed between the two leaves the
+                // copy for a duplicate drop, never a call the Calls tab must
+                // guess about. Each call Telecom says the file held, as the
+                // saver's drop notes them (SavePlan.switchedOffNotes): its
+                // way, its start, its end - an own call never answered, 0 s.
+                // Without Telecom's account, the
+                // file's way and its length to now, so call waiting's other
+                // call, begun while it ran, is accounted with it - by the
+                // wake, seconds late at most; and nothing for a part joined
+                // mid-call, whose way is then a guess and whose start claims
+                // no call (CallMatch.accounted): the tab reads that one by
+                // the switch. Not a messenger's, no call in the call log
+                // (the reviews of round 5 and of its fixes).
+                val file = DaemonFile.parse(recfile)
+                val start = file.start
+                if (file.messenger == null && start != null) {
+                    val now = System.currentTimeMillis()
+                    val tracked = if (CallTracking.enabled(this@CallMonitorService)) {
+                        CallTracking.callsIn(CallTracking.calls(this@CallMonitorService), start, file.incoming, joined = file.joined)
+                    } else {
+                        emptyList()
+                    }
+                    val notes = when {
+                        tracked.isNotEmpty() -> SavePlan.switchedOffNotes(tracked, start, file.joined, until = now)
+                        file.joined -> emptyList()
+                        else -> listOf(CallLedger.Recorded(start, file.incoming, ((now - start) / 1000).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()))
+                    }
+                    notes.forEach { CallLedger.noteSwitchedOff(this@CallMonitorService, it.startMillis, it.incoming, it.seconds, it.callAt) }
+                }
                 RecordingSaver.deleteFromRecorder(this@CallMonitorService, recfile)
+                // A Calls tab on screen reads it now, as the saver's drops
+                // announce theirs.
+                RecordingLibrary.announce(recfile)
                 finishIfIdle(ending = coroutineContext[Job])
             }
         }
@@ -1465,15 +1516,15 @@ class CallMonitorService : Service() {
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle(notice.title)
             .setContentText(notice.text)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_notify_mic)
             .setContentIntent(tap)
             .setOngoing(true)
             // "An indication of running background service"
             // (Notification.CATEGORY_SERVICE): what this is, for the shade.
             .setCategory(Notification.CATEGORY_SERVICE)
         notice.buttonTicket?.let { ticket ->
-            builder.addAction(messageAction("Talk to them", ACTION_TALK, ticket))
-                .addAction(messageAction("Hang up", ACTION_HANG_UP, ticket))
+            builder.addAction(messageAction("Talk to them", R.drawable.ic_notify_call, ACTION_TALK, ticket))
+                .addAction(messageAction("Hang up", R.drawable.ic_notify_call_end, ACTION_HANG_UP, ticket))
         }
         notice.recordTicket?.let { builder.addAction(RecordPrompt.keptRecord(this, it)) }
         val notification: Notification = builder
@@ -1553,9 +1604,9 @@ class CallMonitorService : Service() {
             .onFailure { Log.i(TAG, "monitor: not posted again: ${it.javaClass.simpleName}") }
     }
 
-    private fun messageAction(label: String, action: String, ticket: String): Notification.Action =
+    private fun messageAction(label: String, icon: Int, action: String, ticket: String): Notification.Action =
         Notification.Action.Builder(
-            null as android.graphics.drawable.Icon?,
+            AfterCall.actionIcon(icon),
             label,
             PendingIntent.getService(
                 this,
@@ -1597,8 +1648,12 @@ class CallMonitorService : Service() {
         // prompt only when automatic recording is off - so left alone they
         // would sit in the user's notification settings indefinitely, and then
         // appear TWICE the first time their replacement is created. This
-        // service is the one component guaranteed to run.
-        LEGACY_CHANNEL_IDS.forEach { runCatching { manager.deleteNotificationChannel(it) } }
+        // service is the one component guaranteed to run. Only those still
+        // there, at a quiet moment: a delete cancels the app's snoozed
+        // notifications (deleteChannelWhenSafe). Held, an old one shows beside
+        // its replacement until then - only for an update straight from
+        // before v2, as every build since deleted them at each start.
+        LEGACY_CHANNEL_IDS.forEach { manager.deleteChannelWhenSafe(it) }
         val channel = NotificationChannel(
             CHANNEL_ID,
             "Call recording",
@@ -1779,6 +1834,7 @@ class CallMonitorService : Service() {
                 starts = hooks.starts,
                 ringIsTheCall = hooks.ringIsTheCall,
                 back = hooks.back,
+                wifi = { NetworkRevive.wifiHandle(context) },
             )
         }
 

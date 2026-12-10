@@ -25,6 +25,9 @@ concurrency:
 
 jobs:
   analyze:
+    # Not on Dependabot's Gradle pull requests, which cannot build: build.yml
+    # says why.
+    if: ${{ !startsWith(github.head_ref, 'dependabot/gradle/') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -32,20 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # As in build.yml: JDK 21 exactly, and the SDK the daemon's build.sh
-      # compiles against.
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
-
-      - name: Install the SDK the app and the daemon need
-        run: |
-          sdkmanager --install "platforms;android-37.1"
-          sdkmanager --install "platforms;android-36" || sdkmanager --install "platforms;android-36.0"
-          sdkmanager --install "build-tools;36.0.0"
+      # JDK 21 exactly, and the SDK the daemon's build.sh compiles against,
+      # set up as build.yml's jobs are.
+      - uses: $/.github/actions/android-sdk
 
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
@@ -88,13 +80,19 @@ jobs:
       # code, as before. JemRec's patch in libadb/ is held by its tests, not
       # by CodeQL. paths-ignore cannot do it where code is built (GitHub's
       # docs); the tool's docstring has the sources.
+      # Taken out too: the unread-variable query's results about the variable
+      # the Kotlin compiler makes for a data object's equals(), which no
+      # source declares - all 13 of its alerts so far (39 to 153), and
+      # github/codeql#22987 is not to be fixed soon. Its results about
+      # variables the source declares stay: in Kotlin nothing else reports
+      # them (Kotlin 2.4.21 planted, lint 32.5.3's checks read, 2026-12-05).
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           category: /language:java-kotlin
           output: sarif
           upload: failure-only
 
-      - name: Leave out the vendored ADB client's results
+      - name: Leave out the vendored ADB client's results and the Kotlin compiler's own variables
         run: python3 tools/sarif_without.py sarif libadb/
 
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
