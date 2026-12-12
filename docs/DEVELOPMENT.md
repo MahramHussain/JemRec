@@ -135,7 +135,7 @@ both.
 
 ## Tests
 
-3592 JVM tests, no device needed - 2880 for the app, 700 for the daemon and
+3626 JVM tests, no device needed - 2909 for the app, 705 for the daemon and
 12 for the ADB client:
 
     ./gradlew test
@@ -151,7 +151,7 @@ misread name is a recording dated wrong).
 **The screens are tested too**, on the JVM, under Robolectric: the real
 composables drawn from a state the test sets up - recording, switched off,
 unable to record, playing, selecting, empty, a permission missing, a rule
-that keeps nothing, a phone too old for messenger calls, the dialogs - in
+that records nothing, a phone too old for messenger calls, the dialogs - in
 light and dark, and at twice the text size. Each is compared with a PNG in
 `app/src/test/screenshots`; a screen that comes out different fails the
 build, and `app/build/outputs/roborazzi` then holds the reference, what was
@@ -307,8 +307,18 @@ its checks are done. Which checks, and on which AVDs, follows what changed:
     python3 tools/emulator_checks.py --changed
 
 That is the ten core checks (`CORE`) and every check tagged for a file the
-branch changed against main (`TAGS`, by `FILE_TAGS`). It prints each file,
-its tags, and what each AVD runs.
+branch changed against main (`TAGS`, by `FILE_TAGS`) - or nothing, where no
+file reaches the APK or a check. It prints each file, its tags, and what
+each AVD runs.
+
+- **Nothing:** for a file that reaches neither the APK nor a check - the
+  docs and the site, README and the other notes, the store's texts, GitHub's
+  forms and workflows, the tools no check reads, the unit tests and their
+  lint rules. A branch of only those runs nothing: `--changed` says so and
+  stops before it builds. On 2026-12-12 an Ideas form and an FAQ entry
+  booted the Android 12 AVD for four core checks of an APK they had not
+  changed. The licence texts in the app's assets are in the APK, and take
+  the core.
 
 - **A change with no platform tag** (save, screens): its checks on the
   Android 12 and 17 AVDs, the oldest and the newest.
@@ -327,12 +337,26 @@ its tags, and what each AVD runs.
   the test-only builds no phone runs are not read). Read from where the
   branch left main. A release's version bump alone takes nothing beyond the
   core.
-- **The script itself:** the checks whose code a change touched, the new
-  ones, and those using a helper it changed (`script_checks`, on the code
-  without its docstrings and comments); every check when it reaches the
-  runner or set_up. One of them that takes another path by version
-  (`VERSIONED`) makes it a platform change, in depth and breadth: the 14 and
-  15 job line was such a change (2026-11-30).
+- **The script itself:** the checks whose code key changed (`code_keys`,
+  on the code without its docstrings and comments), and the new ones. A
+  check's code is its own and every helper it reaches by name, and through
+  a global set at run time to what it names (`KEEPER`, a `LogKeeper`); not
+  an attribute of the same name, and not another check it only compares
+  with. With it goes what every check runs inside (`ENV_ROOTS`: set-up and
+  its retry, the runner and its tries, the boot and its flags, the faults'
+  readers and repairs, the log keeper, the verdict) and every top-level
+  line no name holds, so a change to either takes every check. A change to
+  `main`, the tags, the quarantine or the summary takes none, and not the
+  core either (`NOT_ENV`
+  says why for each name; the tests hold every name `main` and the runners
+  use to one side or the other). Until 2026-12-09 an attribute counted as
+  a use: `adb`'s `subprocess.run` reached the runner's `run`, every one of
+  the 85 checks reached the same 170 of the script's 507 names, and any
+  helper's change took them all. One of the checks that takes another path
+  by version (`VERSIONED`) makes it a platform change, in depth and
+  breadth: the 14 and 15 job line was such a change (2026-11-30). A version
+  bump's comments beside it in `gradle.properties` are no build change:
+  1.16.1's two took every check at every run of its branch.
 - **The core checks:** an outgoing call and one nobody answered, an incoming
   one, the self-test, the answering machine, the file format, the three
   looks, the app back after its process was killed, the revive, the trash.
@@ -363,12 +387,107 @@ app, the recorder and the ADB client - so the pick is per check, by path. `--avd
 part of the pick, or alone every check; `--serial emulator-5554` checks an
 emulator that is already up.
 
+**What passed already is not run again.** Every verdict on an AVD the
+script booted is kept in `~/.cache/jemrec/emulator-passes.tsv`, beside the
+history and outside the repository, which a `gradle clean` or a deleted
+worktree would take with it: a row per check, AVD and run, with the run's
+folder and tree, PASS or FAIL, and three keys -
+
+- **the APK** (`apk_key`): every entry's name, how it is packed (deflated,
+  or stored and whether it starts where zipalign puts it: a native library at 16 KiB,
+  "suitable for mmap(2) in both 16KiB and 4KiB devices" - the 17 AVD's
+  image has 16 KB pages - and every other file at 4 bytes; Android 11
+  refuses an app for it whose `resources.arsc` is compressed or off 4
+  bytes, `INSTALL_PARSE_FAILED_RESOURCES_ARSC_COMPRESSED`) and its bytes,
+  sorted, without `META-INF/version-control-info.textproto`, where AGP
+  writes the commit it was built from. Two builds of one tree, the second
+  with `--rerun-tasks`, were byte for byte the same; the same code built in
+  the main checkout, whose HEAD was the commit before, had all 202 entries
+  the same but that one, and the same key (2026-12-09, JDK 21.0.13, AGP
+  9.5.3). The commit's entry comes before every stored one and its size
+  moves them, so where a file lands beyond its alignment is not in the
+  key. The signature
+  is outside the entries. emulator.wtf reuses a
+  result only where "the app and test apks are byte-for-byte the same"
+  (changelog, 2023-01-20): this is that, less the commit.
+- **the check's code** (`code_keys`, above): its own, every helper it
+  reaches, what every check runs inside, and the files outside the script
+  a name it reaches stands for (`INPUT_FILES`): the stand-in call and apps
+  are built from `shellserver/probe` and the recorder's sources as the
+  checks run, and no APK holds them. Ekstazi keys each test on every file
+  it reads the same way (ISSTA 2015).
+- **the AVD's image** (`image_key`): its `config.ini`, its system image's
+  `source.properties` and `build.prop`, and the emulator's
+  `source.properties`. Not `hardware-qemu.ini`, which the emulator writes
+  at every boot (the six AVDs' `config.ini` were last written between
+  2026-10-20 and 2026-11-30). Bazel's `android_device` names its system
+  image as one of its inputs.
+
+A check that passed on an AVD on the same three keys, and never failed on
+them, is not run there again: `--changed`, `--core`, `--files` and
+`--avds` leave it out before booting. Each AVD says so in a line -
+`passed already on this build and code, not run: 57 (run
+20261209-145020: ringing, ...)` - and an AVD left with nothing, or with
+quarantined checks alone, is not booted: `nothing to run` in the last
+lines. A check that failed on these keys runs every time, even after a
+pass on them: Develocity always runs a test that failed or was flaky
+lately, and Bazel runs a failed test again "as otherwise we can get stuck
+forever in the event of a flaky failure" (`TestRunnerAction`). A pass after
+an emulator fault's repair is a pass, as Bazel keeps a FLAKY pass; an
+emulator fault left as it is (`--no-retry`), and a check a failed boot left
+unrun, keep no row, but where it crashed JemRec or left a call up, which
+are its own; nor does a quarantined check `--with-quarantined` runs apart.
+`--full` never skips, and `--no-skip` runs every check picked; both keep
+their verdicts. An emulator already up (`--serial`
+alone) neither skips nor keeps: it may have been booted any way, and the
+boot's flags are in every key.
+
+What no key holds: the AVD's data. Each boot is cold, but it keeps the data
+of the runs before (but with `--wipe`), and `set_up` installs over JemRec's
+own (`install -r`), and puts right each thing a run cut short was seen to
+leave - a full `/data`, a PIN, switches left on. A pass a leftover made
+(on the 16 AVD, 2026-11-29, a run's first six checks passed with every
+wake of the app refused) is kept until a key changes or the weekly `--full`.
+Nor do the Mac's own tools: its adb, the build-tools and JDK the stand-ins
+are built with. Gradle's own `connectedAndroidTest` reuses no result for
+that reason, "as we don't model the device state as input yet" (AGP's
+`DeviceProviderInstrumentTestTask`); Bazel reuses them because it boots
+each test's emulator from a clean state. The other risk is a static
+graph's: in STARTS (FSE 2016), a static method-level graph missed a test
+in 10.6% of a project's revisions on average, from reflection and code left
+out. The tests hold the script to no lookup by a name made at run time.
+And a check that fails on keys it passed on is named, in its AVD's lines
+and again under the last table - `failed where it passed on this build and
+code (run <folder>): the keys miss an input of the check's, or it is
+flaky` - as Azure's test impact analysis is checked by running all and
+comparing. The weekly `--full` runs everything, so a missed input that
+breaks a check shows there.
+
+**New and changed checks first.** Where more than two AVDs have checks
+left to run, the checks whose code passed on no AVD yet - the new ones, and
+those whose code changed - run first, on the two AVDs that hold the most of
+them; a check quarantined on an AVD counts for none there. A FAIL among them ends the run there, with how many checks each AVD
+did not run, rather than two hours later; an AVD of the two that gave them
+no verdict (not booted, or its run cut short) leaves them to run with the
+rest. Then the rest, which now skips what the first part passed, and boots
+no AVD left with quarantined checks alone. The first
+part keeps a folder of logs of its own (two of the five kept), costs its two
+AVDs a cold boot and a setup more, the two at once, and its lines head the
+last table. Split so, its two AVDs' runs no longer count as a full run's,
+which errs toward a full run being due.
+
 The script's own decisions are tested off any emulator, in CI too:
 
     python3 -m unittest discover -s tools/tests
 
-Those 243 tests cover the picks it would have made for releases on main (1.10
-on two AVDs, 1.13.1 in depth and breadth, 1.3 and 1.12 everything), what
+Those 299 tests cover the picks it would have made for releases on main (1.10
+on two AVDs, 1.13.1 in depth and breadth, 1.3 and 1.12 everything), nothing
+for a change that reaches neither the APK nor a check, 1.16.1's
+change to the runner taking every check, each check's code key moved by its
+own helpers, a top-level line or the stand-ins' files it reaches and by no
+other change, the APK's key by its entries and how they are packed alone,
+the image's by its four files, which checks a kept pass or a failure leaves
+out or runs, which AVDs boot, and the first part's stop, what
 each Android version runs, the version-specific checks against the checks'
 own code, each covered check's coverers reaching what it calls, every
 tracked file held to a pattern (the vendored ADB client's code to every
@@ -403,7 +522,9 @@ the checks said once, whichever path finds it (1.14); a tap that landed
 looked after again until its screen comes, also past the tap's own wait or
 through a look that failed after it, its tap made first even where that
 screen is there already, and Android's folder picker or permission question
-a failure left open closed wherever it is (1.14).
+a failure left open closed wherever it is (1.14); and nothing imported once
+the script runs, its own or what Python's modules import at first use: a
+Homebrew upgrade of Python in the middle of a run failed it there (1.17.2).
 
 The same command runs `test_store_text.py`: the store's texts within
 F-Droid's limits - the title 50 characters, the short description 80, the
@@ -445,10 +566,11 @@ first system server after the start died 50 to 60 ms in, as zygote's restart
 of the native services was under way; init started it again about 5 s later,
 and the check passed. `start_without_wifi` takes one back the same way on
 Android 12, and since 1.14 a step after a take-back that fails restarts
-Android once more to give it back; `framework_restart_reads` and
-`framework_restart_message` stop it for 25 s under a recorded call and a
-message (1.16.1): any of these may leave that FATAL. After
-each restart that answers, the checks wait for shared storage and Wi-Fi
+Android once more to give it back; `framework_restart_reads`,
+`framework_restart_message` and `framework_restart_own_call` stop it for 25 s
+under a recorded call and a message (1.16.1, 1.17), and `unlocking_start`
+for a few seconds under a call (1.17.2): any of these may leave that FATAL.
+After each restart that answers, the checks wait for shared storage and Wi-Fi
 too: JemRec proves a session through its external files folder, and on the
 Android 15 AVD (2026-12-04) the volume's first mount after it failed and
 `allow_this_wifi`'s connect, made then, could not be proved. And on Android
@@ -769,8 +891,8 @@ voice-call audio with the screen's lock held and the audio mode left normal,
 back on the loudspeaker and playing on when lowered, moved to the earpiece
 while a call holds it back with JemRec off the screen and the phone raised,
 and playing on there after the call, the player's earpiece
-button moving it too, and with Earpiece in Settings a recording opening there
-- and each move opening the recording again where the sound was, raised,
+button moving it too, and with Earpiece in Settings a recording opening there -
+and each move opening the recording again where the sound was, raised,
 lowered, or paused, moved and played on: where it aimed, from its own log
 line, within 50 ms of the session's place at that moment, and its place
 across the move, against the device's clock, no more than 100 ms ahead - a
@@ -846,7 +968,18 @@ as a message, the fresh recorder mutes the microphone again and hangs the
 call up itself - the check never ends it - and gives the mute back at its
 end (`framework_restart_message`): as the audio mode leaves the call, since
 the end the call states confirm can come while Telecom's disconnect tone
-still holds the call's mode (2 s on the Android 12 AVD, 2026-12-08). A mute
+still holds the call's mode (2 s on the Android 12 AVD, 2026-12-08). And the
+same with the caller gone while the framework is down and a call placed as
+Android comes back, before the fresh recorder's 15 s for the message's call
+are up: the recorder leaves it alone, its microphone on, and it stays up
+until the check hangs it up - as it does where the call goes off-hook only
+after those 15 s, and is never taken for the message's
+(`framework_restart_own_call`, 1.17). And JemRec started in the moment
+Android is still unlocking as its framework comes back, which is held by
+pausing `storaged`, a service the unlock waits for: started there by the
+recorder, Telecom or its Quick Settings tile, whichever is first, JemRec
+stays up, through a call that ends then, and has its jobs back after
+(`unlocking_start`, 1.17.2; until then it crashed). A mute
 kept through another app's call is given back as that call ends, with no
 phone call to end (`mute_after_app_call`). Then When JemRec is
 off: set to Hide Developer options, off
@@ -942,11 +1075,12 @@ Then Telegram's other builds (issue #93): stand-ins named
 script with the SDK's aapt2 and signed with the debug key - visible to JemRec
 in Android's own list (`dumpsys package queries`) and, from Android 14,
 listed in Messenger calls as *Telegram (telegram.org)* and *Telegram Beta*;
-removed after. Then the messengers of 1.12 (`new_messengers`): stand-ins named
-as imo, imo HD, imo Lite, Messenger, Google Voice, Zoom and WeChat, visible to
-JemRec and, from Android 14, listed by name, Zoom with its line under its
-switch; then, as imo, the stand-in call from `shellserver/probe/standin`
-recorded and tagged imo, and two it plays the rule's wrong way - its call as
+removed after. Then the messengers of 1.12 and 1.17 (`new_messengers`):
+stand-ins named as imo, imo HD, imo Lite, Messenger, Google Voice, Zoom,
+WeChat, Jitsi Meet and Microsoft Teams, visible to JemRec and, from Android 14,
+listed by name, Zoom with its line under its switch; then, as imo, as Jitsi
+Meet and as Teams, the stand-in call from `shellserver/probe/standin`
+recorded, each with its tag, and, as imo, two it plays the rule's wrong way - its call as
 media (`--es usage media`) and the audio mode never set (`--ez mode false`) -
 not recorded, with Copy a report saying which part of the rule each missed;
 removed after. Then Settings' About: the installed version shown as the

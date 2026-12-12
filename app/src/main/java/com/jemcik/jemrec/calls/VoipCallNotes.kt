@@ -36,7 +36,8 @@ import com.jemcik.jemrec.Prefs
  *     player's, which looks the same and is Telegram's voice messages.
  *   - The caller is the title, or - when the title names the app, as
  *     Telegram's "Ongoing Telegram call" does - the text. Viber's title is
- *     the caller; Telegram's text is (both measured).
+ *     the caller; Telegram's text is (both measured). Jitsi Meet's names
+ *     nobody, and Microsoft Teams' title is taken alone (VoipApps.CallerIn).
  *   - A ringing call asks for the full screen; a call being placed does not.
  *     That, or the call style's type, is the direction - the type first:
  *     Google Meet's in-call notification asks for the full screen too, in
@@ -114,9 +115,17 @@ internal object VoipCallNotes {
         val label = VoipApps.byPackage(pkg)?.label
         val title = clean(extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), label)
         val botimStatus = if (botim && title != null) botimStatus(context, title) else null
-        val name = clean(person?.name?.toString(), label)
-            ?: title?.takeIf { botimStatus == null }
-            ?: if (botim) null else clean(extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(), label)
+        val name = if (botim) {
+            clean(person?.name?.toString(), label)?.takeUnless { botimStatus(context, it) != null }
+                ?: title?.takeIf { botimStatus == null }
+        } else {
+            callerIn(
+                VoipApps.byPackage(pkg),
+                person = person?.name?.toString(),
+                title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+                text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+            )
+        }
         val incoming = when (callType) {
             Notification.CallStyle.CALL_TYPE_INCOMING, Notification.CallStyle.CALL_TYPE_SCREENING -> true
             Notification.CallStyle.CALL_TYPE_ONGOING -> null
@@ -144,18 +153,37 @@ internal object VoipCallNotes {
         "bot_outgoing_call" to "Outgoing",
         "send_voicecall_title" to "Voice Call",
         "send_videocall_title" to "Video Call",
+        "call_notification_ongoing_text" to "Ongoing Call",
     )
 
     @SuppressLint("DiscouragedApi")
     private fun botimStatus(context: Context, title: String): String? {
+        if (isBotimOngoingStatus(title)) return "call_notification_ongoing_text"
         val pkg = VoipApps.BOTIM_PACKAGE
         val resources = runCatching { context.packageManager.getResourcesForApplication(pkg) }.getOrNull()
         return botimStatuses.entries.firstOrNull { (key, fallback) ->
             val id = resources?.getIdentifier(key, "string", pkg) ?: 0
-            val localized = if (id != 0) resources?.getString(id)?.trim() else null
+            val localized = if (id != 0) runCatching { resources?.getString(id)?.trim() }.getOrNull() else null
             title.equals(fallback, ignoreCase = true) || title.equals(localized, ignoreCase = true)
         }?.key
     }
+
+    /** Older versions could store the ongoing status as a caller in a filename or tag. */
+    fun isBotimOngoingStatus(name: String): Boolean =
+        name.equals("Ongoing Call", ignoreCase = true) || name.equals("On-going call", ignoreCase = true)
+
+    /** Who the call is with, as [app]'s call notification says it: the
+     *  [person] Android's call style names, else its [title] or [text], by
+     *  the app's own way (VoipApps.CallerIn). Pure. */
+    internal fun callerIn(app: VoipApps.App?, person: String?, title: String?, text: String?): String? =
+        when (app?.callerIn) {
+            VoipApps.CallerIn.NOWHERE -> null
+            VoipApps.CallerIn.TITLE -> listOf(person, title).firstNotNullOfOrNull { clean(it, null) }
+                // "Teams", the app's name on the phone, as its tag.
+                ?.takeUnless { it.equals(app.label, ignoreCase = true) || it.equals(app.tag, ignoreCase = true) }
+            VoipApps.CallerIn.TITLE_OR_TEXT, null ->
+                clean(person, app?.label) ?: clean(title, app?.label) ?: clean(text, app?.label)
+        }
 
     /** A name, unless it is empty or names the app - "Viber", "Ongoing
      *  Telegram call" - which is the app talking about itself. */
@@ -273,6 +301,7 @@ internal object VoipCallNotes {
         val p = s.split(SEP)
         if (p.size != 4) return null
         val at = p[1].toLongOrNull() ?: return null
-        return Note(p[0], at, p[3].ifEmpty { null }, p[2].ifEmpty { null }?.toBooleanStrictOrNull())
+        val name = p[3].takeIf { it.isNotEmpty() && (p[0] != VoipApps.BOTIM_PACKAGE || !isBotimOngoingStatus(it)) }
+        return Note(p[0], at, name, p[2].ifEmpty { null }?.toBooleanStrictOrNull())
     }
 }

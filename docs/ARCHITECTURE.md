@@ -30,7 +30,7 @@ this one is - or to check that it does what it says.
   [the button over calls](#the-button-over-calls) ·
   [quality and size](#quality-and-size) ·
   [exact call tracking](#exact-call-tracking) ·
-  [whose calls to keep](#whose-calls-to-keep) · [file names](#file-names) ·
+  [whose calls to record](#whose-calls-to-record) · [file names](#file-names) ·
   [messenger calls](#messenger-calls) ·
   [messenger apps read from their code](#messenger-apps-read-from-their-code) ·
   [phone calls through the mixer](#phone-calls-that-play-through-the-mixer) ·
@@ -550,8 +550,8 @@ whatever the notes say; any other is someone else's, left as it is - a 5555
 that 1.10 opened this boot excepted, still JemRec's to close until the
 restart clears it. With the switch on, a port someone else set is used, not
 moved: `adbd` listens on one TCP port at a time, so opening JemRec's would close
-theirs (before 1.11 the switch's revive asked for 5555 and moved such a port
-- read from the code, not measured). A note is still written, before the ask, for a property that cannot
+theirs (before 1.11 the switch's revive asked for 5555 and moved such a port -
+read from the code, not measured). A note is still written, before the ask, for a property that cannot
 be read, and dropped again with an ask the property never answered: the
 property reads empty after every restart until the first open, and a note left
 behind counted as an open port there (review round 1 of 1.11). Since 1.14
@@ -566,8 +566,8 @@ someone else had set; and an empty property after the app was killed
 mid-ask let the ask's note stand for an open port for the rest of the boot.
 Now a value read decides whose port it is: a property that does not answer
 in getprop's 2 s leaves the port as it is, neither opened nor closed, and
-only there do this boot's notes stand in for it; a note a value read denies
-- no port set, closed, or someone else's - is forgotten by the next revive,
+only there do this boot's notes stand in for it; a note a value read denies -
+no port set, closed, or someone else's - is forgotten by the next revive,
 under its lock. After an open, a property that does not answer, or is still
 empty, leaves a connection taken on JemRec's own number to say it opened: CallVault takes the property as a positive signal only, having read
 it still unset 2 s after an arm that had landed, on a booting OnePlus 12
@@ -923,8 +923,8 @@ recorder*. Three broadcasts would have queued three watches; they are queued
 by the keep-alive's own rule instead (`RecorderKeepAlive.queuePolicy`): one
 waiting takes the next, one running gets one behind it. Three seconds, as
 where a change kills the kill comes with the broadcast or before it - the
-emulators' second, their old configuration set again, 1.1 s after the first
-- and each run is an expedited job, whose time comes out of the expedited
+emulators' second, their old configuration set again, 1.1 s after the first -
+and each run is an expedited job, whose time comes out of the expedited
 quota JemRec's kicks share: five minutes a day in the restricted standby
 bucket (developer.android.com, "Power management resource limits"). Two runs
 to a change, six seconds where nothing died; out of quota, a run waits as a
@@ -1256,8 +1256,40 @@ fresh one mutes the microphone at its start, before Telecom has the call,
 and settles the message by the call states it is told. Off-hook - the call
 up as it began to watch - it mutes again and hangs the call up through
 Telecom, asked again every half second while Telecom adopts the call: for
-10 s, and until past 15 s from its start (`CallDecisions.hangUpTries`). Idle
-settles nothing: Android's telephony registry tells a new listener the
+10 s, and until past 15 s from its start (`CallDecisions.hangUpTries`).
+
+A call of your own is never hung up for it (1.17). `TelecomManager.endCall`
+names no call: it ends the one in front, one connecting ahead of one that is
+up, one dialing with the other on hold (`TelecomServiceImpl.endCallInternal`,
+`CallAudioManager.updateForegroundCall`; AOSP
+android12- and android16-release), and to the call states the two are both
+off-hook. So before every ask the recorder reads Telecom's own list of calls
+(`dumpsys telecom`, its `mCalls:`; `Checks.usersCall`), off the main thread.
+A call there being placed - connecting, choosing a SIM, dialing or being
+pulled over - or an app's call in front is yours: nothing is hung up, the
+asks end, and your microphone comes back at once - also where the 15 s end
+with your call still connecting, its off-hook not told yet: the list is read
+then too. The message's own call is
+never in those states: Telecom takes it up active on the 12 emulator (three
+runs) and new on the 16 (two; `onSuccessfulUnknownCall` in their logs,
+2026-12-09). Where the list cannot be read, nothing is asked that time, and
+where it never can be, nothing at all: the microphone stays muted until the
+call ends. The list and not the precise call state, CallVault's way (1561721,
+`AnswerWait.kt`: dialing or alerting in `dumpsys telephony.registry`): a
+call you place is in Telecom's list as connecting before the phone process
+is told to dial - 0.7 s before on the Android 12 emulator, 5.8 s on the 16
+(2026-12-10) - and the hang-up would end it there. ShizuCallRecorder (0205f73)
+and BCR hang no calls up.
+Left: a call placed between the read and the ask that follows it, and one
+answered at the far end before the first read. Where the message's caller is
+still on, their call is in front, and hears your microphone, until yours is
+dialed and puts it on hold - the seconds above that yours reads connecting
+(by the code, not measured) - and for good where yours comes to nothing:
+theirs is yours to end then. And a call placed within about two seconds of
+the hang-up, or once the asks have run out, is muted until it ends: by the
+code, the two are one call to the call states.
+
+Idle settles nothing: Android's telephony registry tells a new listener the
 state it holds at once, where the phone's id is valid - idle until the
 phone process, started afresh, has told it (`TelephonyRegistry.listen`,
 AOSP android12-release) - so idle may be that and not the call's end, and
@@ -1265,7 +1297,8 @@ the mute is kept for the state after.
 Never seen: the first state was off-hook in every run, 0.002 to 5.1 s
 after the watch registered on the 12 and 17 AVDs (2026-12-07), 6.8 s on the
 16 (2026-12-08). Ringing, or no off-hook or ring within 15 s,
-it gives the mute back as at any start, kept while a call's audio is up. A
+it gives the mute back as at any start, kept while a call's audio is up
+unless Telecom's list has a call of your own. A
 ring is never hung up: Telecom's `endCall` ends its foreground call, and
 with only a ringing call up that is a new caller's, rejected. An
 emergency call up, at the start or at any state or ask, is never muted or
@@ -1443,17 +1476,13 @@ on:
   off-hook would have (`CallDecisions.hangUpTries`). A told off-hook early
   asks as long: it may come seconds before Telecom has the call (4.3 s on
   the 17). 10 s of asks otherwise, as before, so the slowest settle and the
-  latest ask, 24.5 s from the start, stay as they were. The asks go on only
-  while Telecom holds no call - the first one ends a call it holds - and
-  an ask ends whatever call Telecom holds: a call the user places while they
-  go on is hung up (until 15 to 15.5 s from the start for an off-hook told
-  early, 15 to 21.5 s for one found; one told later is Telecom's own, ended by
-  its first ask). So is a call the user places while the message still waits
-  for its call state (nothing told yet, or idle), within 15 s: its off-hook is
-  taken for the message's call. Android is back by then - the home screen was
-  up 0.45 s after the fresh recorder started (the 12, run 20261208-215814) -
-  so this can happen: a known limit, by the user's decision (2026-12-09); a
-  call placed then was not measured. How others fare: BCR and
+  latest ask, 24.5 s from the start, stay as they were, but for the read of
+  Telecom's list before each. The asks go on only
+  while Telecom holds no call - the first one ends a call it holds - or its
+  list is not read, and stop
+  at a call the user places (above), which Android is ready for by then: the
+  home screen was up 0.45 s after the fresh recorder started (the 12, run
+  20261208-215814). How others fare: BCR and
   ShizuCallRecorder's in-call mode record through Telecom's `InCallService`,
   which never hears of such a call; CallVault watches the default SIM's
   `TelephonyCallback`, as this recorder did; ShizuCallRecorder's
@@ -1476,6 +1505,52 @@ on:
   call up 0.6 to 1.2 s after it; a fourth saved its parts as those three did,
   its logs not kept. In the other eight Telecom held the call from the fresh
   recorder's first state.
+
+**JemRec may be started before the phone is unlocked again.** Android
+unlocks the user afresh as its framework comes back - by itself, PIN or not:
+the storage key has not left the kernel (`CE storage for users [0] is
+already unlocked`, the 16 emulator, 2026-12-11) - and goes from
+RUNNING_UNLOCKING to RUNNING_UNLOCKED, 62 to 1,079 ms apart in some 70
+unlocks in the logs kept from runs on all six Android versions. It starts an
+app that is not `directBootAware` from the first of the two on, its storage
+open by then (`ComputerEngine.updateFlags`, `isUserUnlockingOrUnlocked`),
+and three things start JemRec right there: the recorder's wake, Telecom's
+bind for a call the radio kept, and SystemUI's of the Quick Settings tile.
+WorkManager, since 2.12.0 (JemRec's since 0.25.3), works only from the
+second: its first step in a process throws before that (`ForceStopRunnable`:
+"WorkManager can't be accessed from direct boot"; 2.11.2 has no such look),
+where nothing catches it. WorkManager started itself in every process of
+JemRec's, so until 1.17.2 each of the three crashed it - measured on the 16
+emulator with the moment held long (below), the tile twice in five seconds
+and with Android's crash dialog - and the full run of 2026-12-11 met it by
+chance, in `framework_restart_reads`.
+
+Now JemRec starts WorkManager (`JemRecApp`; its own start is out of the
+manifest, the way Android's guide has it, "Custom WorkManager
+configuration"), and where the user is not unlocked yet gives it an executor
+that keeps what it is given until `ACTION_USER_UNLOCKED` (`WorkAfterUnlock`,
+`HeldTasks`). All WorkManager does of its own goes through that executor, in
+order: so the first step still comes first, with it the jobs JobScheduler
+lost with the framework, and what JemRec asked for meanwhile after it. At
+any other start its configuration is the one it makes itself. Nothing is
+caught: an exception handler that only logs (AMARadio 9df5953, its issue
+177) or an executor that catches whatever is thrown (ShizukuPlus 48c1001,
+issue 176) would hide a job database that is really broken too, and after
+the handler WorkManager leaves the rest of that step undone, so the jobs
+would stay gone until JemRec's next start (read in 2.12.0's sources). Nor
+does the recorder wait for the unlock before it wakes JemRec: the tile and
+Telecom would not. ShizuCallRecorder (0205f73) and BCR (8c80dc6) have no
+WorkManager, and CallVault (a19f55b) has 2.10.0, from before the look.
+
+`unlocking_start` holds the moment by pausing `storaged`, which Android's
+unlock waits for. On the shrunk 1.17.1 the 16 emulator's JemRec crashed in
+it; with this, on all six emulators (2026-12-11), it stays up, its jobs -
+none left in JobScheduler meanwhile - back after the unlock. A call that
+ends in the moment is saved there and then, but on the 13: no MediaStore
+volume yet there ("Volume external_primary not found"), nor JemRec's own
+folder, so the recorder keeps its copy and JemRec's first look after the
+unlock saves it. Google's own Phone app crashed there on the 17 image, on
+the same words of WorkManager's.
 
 ## Coming back without you
 
@@ -2091,6 +2166,33 @@ each only on a phone that has such a screen (none on a Pixel):
   Android 15 there is no such record, so an idle JemRec stopped while the
   recorder was down is not told. The two share one "last warned" time, so a
   stop is reported once.
+
+  Since 1.17.3 each of the app's two reads, when it throws, is tried again 200
+  ms later, three reads at most
+  ([`BackgroundKill.readRetried`](../app/src/main/java/com/jemcik/jemrec/recorder/BackgroundKill.kt)).
+  Android 15 and later hand out their live start records, not copies, and
+  write the reply after letting go of their lock, while the newest - this
+  start's own - is still being stamped (`AppStartInfoTracker.getStartInfo`;
+  `ApplicationStartInfo.writeToParcel` writes the stamps' count, then loops
+  over them; android15-release to main, read 2026-12-12). A stamp landing
+  after the count is written and before the loop ends writes one pair more
+  than the count says, and with more than one record kept the reader, lost,
+  throws. On the Android 16 emulator one read in a day of checks threw so
+  (2026-12-11): a `NullPointerException` in `BaseParceledListSlice`, just
+  after a Force stop - the start this read is for - so that start's "started
+  stopped" went unread. Android's own reader, given JemRec's real records
+  written that way on that emulator, threw just that in all ten cases tried;
+  the race itself did not come up in 497,787 reads through 28 cold starts
+  (2026-12-12). Its window is one record's write, so a read 200 ms later is
+  very likely whole. Each failed read is logged, put right or not. The exit
+  records are handed out live too, but of what Android changes in them later
+  (`AppExitInfoTracker`, and `NativeTombstoneManager.collectTombstones`, which
+  only ever sets a tombstone binder), each number and the description is
+  written from a single read, and only clearing the trace binder mid-write
+  (`AppExitInfoTracker`'s `destroyLocked`) can make a read throw:
+  `ApplicationExitInfo.writeToParcel` checks it, then reads it again.
+  CallVault reads its own start records the same way, with no second read
+  (madkongo/CallVault `AppStopHistory.kt`, 2026-12-12).
 - **Warns when it is held back.** More often the phone does not kill JemRec
   but freezes it, which leaves no exit record. Tried twice on the same Honor
   (2026-10-25), it froze JemRec both times and killed it in neither; after an
@@ -2355,7 +2457,8 @@ of their own.
 
 ## Recording, and being asked
 
-Automatic mode records every call from the moment it goes off-hook. Ask-first
+Automatic mode records every call from the moment it goes off-hook, but for
+any that [*Whose calls to record*](#whose-calls-to-record) leaves out. Ask-first
 mode records **nothing** until you tap Record on the start-of-call notification,
 so a declined call is never written to disk — the setting means what it says,
 and the cost is the few seconds before the tap. Until the call ends, the call's
@@ -2457,7 +2560,7 @@ other apps", at its lowest importance while it is up.
   it back; with no recorder to, it stays allowed and unused, and JemRec says so.
   Taken back on Android's page, it is never allowed again but by the switch,
   which stays on and says the button is not shown, until it is switched off -
-  and which stays in Settings while it is on in Record every call too, its
+  and which stays in Settings while it is on in automatic mode too, its
   permission still held. Start fresh has the recorder take it back, if one is up.
 - **What it says.** *Record* and a cross, which is *Not now*; *Starting* from a
   Record until the recorder answers, *Recording* for three seconds from then,
@@ -2575,8 +2678,8 @@ the rate once, as a call's recording starts. Asked for in discussion #84.
   AVFoundation, ffmpeg, Chromium and
   Android, all that had been tried, played it. And Android heard it wrong:
   its extractor stamped each page a packet early, and its decode **cut 312
-  samples a channel, 6.5 ms, at the start of the second packet, 13.5 ms in**
-  - through MediaExtractor and MediaCodec on the Android 17 emulator, a 34 s
+  samples a channel, 6.5 ms, at the start of the second packet, 13.5 ms in** -
+  through MediaExtractor and MediaCodec on the Android 17 emulator, a 34 s
   test call's sound jumped from 15456 to -334 there; with the positions
   written so, it decoded without the cut, 1701 × 960 - 312 samples a channel
   as RFC 7845 counts them, its start as libopus (ffmpeg) decoded it, and
@@ -2636,7 +2739,7 @@ way each phone call went, when it was answered, and when it ended. With that:
   a call nobody answered is not saved at all.
 - **Call waiting gives one recording per call**, each from where it was
   answered; while one is on hold, its stretch goes to the other.
-- **Whose calls to keep decides before recording** - see below.
+- **Whose calls to record decides before recording** - see below.
 - **The end of a call reaches the app directly**, a second way to collect the
   recording beside the daemon's own.
 - **Apps' own calls are told to the recorder** (1.13.5), which then needs no
@@ -2704,11 +2807,22 @@ counted that much too long - 0.08 to 0.18 seconds on the Android 13 emulator,
 where `ringing_gap` failed for it (2026-11-29). The messenger copy, whose
 chunks are counted rather than read off a clock, keeps the encoder's time.
 
-## Whose calls to keep
+## Whose calls to record
 
-Settings can narrow down which calls are kept: your contacts - all, all but
-some, only some, or none - and, separately, other numbers: ones not in your
-contacts, and hidden ones. Nothing is narrowed until you choose.
+Settings can narrow down which calls are recorded: your contacts - all, all
+but some, only some, or none - and, separately, other numbers: ones not in
+your contacts, and hidden ones. Nothing is narrowed until you choose.
+
+It was *Whose calls to keep* until 1.17.1, a name from 0.12, when every call
+was recorded and one left out was deleted as it ended. But *keep* is also the
+bookmark's word, for a recording auto-delete never takes, and the row above
+said *Record every call*: a user took it for a way past auto-delete, and the
+calls it left out were never recorded
+([#186](https://github.com/jemcik/JemRec/issues/186)). CallVault renamed its
+own for not saying what it does (47bc2db7, 2026-11-03); ShizuCallRecorder,
+BCR and Samsung's Phone all say *record* (read 2026-12-11). The switch above
+it is *Automatic recording* since, and Memo's header says *Automatic*, where
+both said *every call*.
 
 With exact call tracking, JemRec knows who a call is with while it still rings
 or is being dialled, and a call your choice leaves out is not recorded at all.
@@ -2722,11 +2836,16 @@ the calls your choice keeps are saved.
 Without it, who a call is with is known only once it has ended: the call-state
 callback carries no number, by design. So every call is recorded, and as it
 ends JemRec reads the call log: a call your choice leaves out is deleted from
-the recorder there and then, before it is ever saved. Either way, if JemRec
-cannot tell who it was, the recording is kept - it can be deleted later, and a
-lost one cannot be made again. In ask-first mode a call
-you tap Record on is always kept. This needs the call-log and contacts
+the recorder there and then, before it is ever saved. Either way, if the
+lookup fails, or the log has no entry for the call, the recording is kept - it
+can be deleted later, and a lost one cannot be made again. A hidden number is
+no failure: it is a number not in your contacts. This needs the call-log and contacts
 permissions, to tell who a call was with.
+
+Ask-first mode asks about every call, whoever it is with, and a call you tap
+Record on is always kept: your choice decides there only whom the answering
+machine answers, and both the row and its screen say so (1.17.1 - until then
+the row could warn in red that no call would be kept, with each asked about).
 
 One recording can hold two calls - call waiting - and the rules may leave
 out one and keep the other. The call left out is noted in the ledger (the
@@ -2816,8 +2935,8 @@ database of its own, and nothing in it is open to another app.
 
 ## Messenger calls
 
-WhatsApp, Telegram, Signal, Viber, imo, Messenger, Google Voice, Zoom and
-WeChat calls can be recorded too, both sides,
+WhatsApp, Telegram, Signal, Viber, imo, Messenger, Google Voice, Zoom,
+WeChat, Jitsi Meet and Microsoft Teams calls can be recorded too, both sides,
 each app switched on separately in Settings - and Google Meet's calls and
 meetings, though Meet reaches the recorder another way (below). Nothing is
 recorded from any of them until you do.
@@ -2876,7 +2995,7 @@ the other.
 - **Not phone calls.** Android's call log has no messenger calls - Google
   Meet's are in it, and JemRec leaves them out (below) - so their recordings
   are in Recordings, marked with the app's icon, and not in the Calls tab.
-  *Whose calls to keep* does not apply to them: the app's switch is the rule.
+  *Whose calls to record* does not apply to them: the app's switch is the rule.
 - **Who called.** Only the app's own call notification says. *Show who
   called* reads it, with notification access, which Android grants to all
   notifications. JemRec keeps the caller's name, the time and whether the call
@@ -2892,8 +3011,8 @@ Tested on an Honor (MagicOS 11, Android 17) with Viber, Telegram and WhatsApp,
 both directions: both sides recorded, the caller named, and the other person
 heard the call throughout; and with Google Meet, calls both ways and a meeting
 (below). Signal takes the same path and has not been tested yet; nor have imo,
-Messenger, Zoom and WeChat, read from their code (below). Google Voice was
-tested by a user on a Pixel (#95).
+Messenger, Zoom, WeChat, Jitsi Meet and Microsoft Teams, read from their code
+(below). Google Voice was tested by a user on a Pixel (#95).
 
 ## Messenger apps read from their code
 
@@ -2948,6 +3067,41 @@ recorder's rule needs - communication mode, the app playing
   restarts. Only Tencent's streaming SDK starts it, from native code: which
   feature does was not read. Its call notification titles the contact, and a
   group call "Voice Call", which the name rule keeps as the caller.
+
+Jitsi Meet ([#172](https://github.com/jemcik/JemRec/discussions/172)) and Microsoft
+Teams ([#163](https://github.com/jemcik/JemRec/discussions/163)) came in 1.17, read
+the same way on 2026-12-10 and not installed here either: Jitsi from its source
+(jitsi-meet 7cf47c2), Teams from its APK (APKMirror's, its SHA-256 and
+Microsoft's signature checked; llvm-objdump for the native engine).
+
+- **Jitsi Meet** (`org.jitsi.meet`): a self-managed `ConnectionService`, on by
+  default, in voice mode (`setAudioModeIsVoip`); where it is off, its own
+  handler sets communication mode; WebRTC's own player at voice-communication
+  usage; no capture policy set anywhere. Joined muted it may not open the
+  microphone, and the recorder's rule, playing and capturing, then waits for
+  the unmute. Its notification is a call's, titled "Ongoing meeting" or
+  "Joining meeting" in English or Russian, which would be kept as the
+  caller: no name is taken from it (`VoipApps.CallerIn.NOWHERE`).
+- **Microsoft Teams** 1416/1.0.0.2026223202 (`com.microsoft.teams`): a
+  self-managed `ConnectionService` in voice mode, and communication mode set
+  by itself; its native engine plays a call on OpenSL ES's voice stream, or,
+  where Microsoft's server says (`ECS_AudioDL_EnableAAudio`), on AAudio at
+  voice-communication usage, shared. Nothing in it sets a capture policy but
+  its media player. That server can also ask AAudio for low latency; the
+  output that cannot be copied (MMAP), Android refuses while JemRec's copy is
+  set up, and gives an ordinary one (AOSP `AudioPolicyMix`, "Rejecting
+  MMAP_NOIRQ request", android14- to android16-release; read 2026-12-10).
+  A call's notification is
+  titled with the person or the meeting, over "Tap to return to the call":
+  the title is the name, also where it has Teams in it ("Microsoft Teams
+  Meeting"), but not "Teams" alone; the text is not (`CallerIn.TITLE`). Teams is often in a
+  work profile alone; Android shows JemRec its own profile's apps, and Settings
+  then lists none.
+
+ShizuCallRecorder (0205f73) records any app's call Telecom knows - Teams'
+came with no number and crashed it at every call until fixed (#95 there) -
+and CallVault (1561721) every app's unless switched off; BCR records phone
+calls only.
 
 Settings says, under an app's switch, where its code shows a way a recording
 can fail (`VoipApps.App.note`): imo's and imo HD's Bluetooth route, imo Lite's
@@ -3493,7 +3647,7 @@ are not in Telecom, where the recorder answers from. Whether they could be is
 [a spike of its own](VOIP-ANSWER-SPIKE.md).
 
 **The app decides who; the recorder decides when.** While a call rings, JemRec's
-call tracker knows who it is and applies *Whose calls to keep*. Anything it
+call tracker knows who it is and applies *Whose calls to record*. Anything it
 cannot be sure of means no answer: a caller it cannot identify, another call
 already up, roaming, recording switched off. So does a messenger or meeting
 call in progress, which the tracker does not judge - since 1.13.5 Telecom
@@ -3720,8 +3874,8 @@ stayed normal through such a call on the Android 12 AVD (2026-12-08). Debugging 
 it before adbd goes, as nothing gives the mute back after it until the next
 start; a quit and debugging off also wait out a message handed over and
 still settling, whose caller may still be on (Start fresh does not wait:
-[Coming back without you](#coming-back-without-you)) - 25 s at most and Telecom's
-answers, inside the 30 s the app gives a BUSY with no call's audio mode
+[Coming back without you](#coming-back-without-you)) - 25 s at most, Telecom's
+answers and the last read of its list, inside the 30 s the app gives a BUSY with no call's audio mode
 before it stops a recorder as wedged. Settled is not idle: a call Telecom has
 not adopted by the hang-up's last try stays up by the call states until the
 SIMs say it is over ([After Android's framework restarts](#after-androids-framework-restarts)), the
@@ -4070,8 +4224,8 @@ recording says why, where JemRec knows:
 
 - **In Recently deleted**, or **Recording deleted** - recorded, then deleted.
   The second is known for a week.
-- **Left out by your rules** - a call *Whose calls to keep* left out. Also
-  known for a week.
+- **Left out by your settings** - a call *Whose calls to record* left out.
+  Also known for a week.
 - **Too short** - under five seconds.
 - **Recorded, not saved yet** - on the recorder: being written, or waiting
   for the app's save. Every call reads so from its hang-up until its save
@@ -4188,7 +4342,7 @@ The same holds for the calls that share a file or have none to keep:
   says nothing - 0, or before the row's own logged end, as after the clock
   stepped back - the log's span decides, as before. Either way it is a
   guess, and anything the ledger noted of the call - **Hung up during the
-  greeting**, **Left out by your rules** - wins over it
+  greeting**, **Left out by your settings** - wins over it
   (`CallHistory.classify`).
 - **The answering machine's test call.** Its recording is not the user's.
   The recorder used to delete it as the call ended and then wake the app to
@@ -4413,8 +4567,8 @@ voice notes with (`VoiceNoteProximityWakeLockManager` and
   raised and lowered on the Honor it moved as before (2026-11-16). Not
   changed on the player as it plays, which ExoPlayer allows: its audio sink
   lets its AudioTrack go with them, with what the track held and had not
-  played - up to its 500 ms buffer (Media3 1.11.1's `DefaultAudioSink.flush`)
-  - and a seek back is done for nothing when it is to the player's own
+  played - up to its 500 ms buffer (Media3 1.11.1's `DefaultAudioSink.flush`) -
+  and a seek back is done for nothing when it is to the player's own
   position, to the millisecond (`ExoPlayerImplInternal.seekToInternal`): on
   the Android 17 emulator (2026-11-18) a raise so skipped 390 ms with no seek,
   400 to 460 ms with that seek. Stopping the player and preparing it again
@@ -4957,8 +5111,8 @@ recording now carries its own marks.
   week of failures and the recorder giving it up. Work files a save killed
   half way left behind, a day old or more, are deleted once in a process,
   before its first save. Until 1.14 every new work file swept them by the
-  wall clock, and a clock set forward over a day between a save's two parts
-  - a phone booted with a wrong date, then set by the network - deleted the
+  wall clock, and a clock set forward over a day between a save's two parts -
+  a phone booted with a wrong date, then set by the network - deleted the
   first part's file mid-save (read from the code and the tests run a day
   ahead, not seen on a phone). OkHttp's and Glide's disk caches delete
   half-written entries the same way, once, as they open.
@@ -5192,8 +5346,8 @@ on its home screen, where a notification cannot.
   off-hook is the joined call's, unless an idle or the mode leaving the call
   says it ended first; only a ring that sounds, or, with a Bluetooth
   headset connected, one Do Not Disturb lets through, changes the mode - or
-  another app's call ringing through Telecom (a self-managed call: Meet's)
-  - Telecom plays no ring for it but takes the ring's mode, unless the work
+  another app's call ringing through Telecom (a self-managed call: Meet's) -
+  Telecom plays no ring for it but takes the ring's mode, unless the work
   profile is quiet - AOSP's Ringer.startRinging), or,
   the call
   on the SIM that is not the default, an idle with Telecom holding a phone
@@ -5281,8 +5435,8 @@ on its home screen, where a notification cannot.
   call can be split in two there (rounds 25, 26). A waiting call that rings
   silently sets no mode at all: only a ring that sounds, or, with a
   Bluetooth headset connected, one Do Not Disturb lets through, does - or
-  another app's call ringing through Telecom (a self-managed call: Meet's)
-  - Telecom plays no ring for it but takes the ring's mode, unless the work
+  another app's call ringing through Telecom (a self-managed call: Meet's) -
+  Telecom plays no ring for it but takes the ring's mode, unless the work
   profile is quiet (AOSP Ringer.startRinging, shouldAcquireAudioFocus;
   RingingFocusState) - so its answer is not seen and it is taken with the
   call before, as the recorder's own call waiting is (Calls.onCallStart,
@@ -5588,8 +5742,11 @@ start.
 So the recorder keeps an account of the last call it recorded, and
 *Settings → Diagnostics → Copy a report* puts it on the clipboard, after this
 phone's make, model and Android build and the settings that decide how a call
-is recorded (messenger calls, exact call tracking, the answering machine,
-phone calls in mono, on or off):
+is recorded (automatic recording, messenger calls, exact call tracking, the
+answering machine, phone calls in mono, on or off) and whether *Whose calls to
+record* leaves any out - not whose, nor how many are in its list (1.17.1: in
+[#186](https://github.com/jemcik/JemRec/issues/186) finding that out took a
+question and four days):
 
 - which way the call was recorded - the call capture (in stereo or in mono),
   the mixer, or a messenger's - from when, and how loud each channel came out
@@ -5693,7 +5850,7 @@ permission a call recorder does not explain is one its user has to guess at:
 | `RECEIVE_BOOT_COMPLETED` | A reboot kills the recorder; this is what arms the job that rebuilds it. |
 | `READ_MEDIA_AUDIO` | To list recordings made before a reinstall. Refusing it only hides those. |
 | `READ_EXTERNAL_STORAGE` | Android 12 only, which has no `READ_MEDIA_AUDIO`: the same, to list recordings made before a reinstall. It covers photos and videos too; JemRec reads only its own folder. Refusing it only hides those. |
-| `READ_CALL_LOG`, `READ_CONTACTS` | Optional. The only way to know who a call was with: to label a recording, to name a file after the caller or their number, to keep or leave out a call by who it was with, and, for the call log, to notice a call that went unrecorded. |
+| `READ_CALL_LOG`, `READ_CONTACTS` | Optional. The only way to know who a call was with: to label a recording, to name a file after the caller or their number, to record or leave out a call by who it was with, and, for the call log, to notice a call that went unrecorded. |
 | `MANAGE_ONGOING_CALLS` | For exact call tracking. Not one an app can ask for: the daemon allows it, as the shell, while the switch is on. Android then tells JemRec when each call is answered and ends. Tracking acts on a call in one case only: it hangs up the answering machine's call if the recorder is lost mid-message. The machine's answering is the recorder's, as the shell. Android also shows it other apps' calls that go through its call service, as WhatsApp's and Meet's do; from Android 14 it counts them for the recorder, to know whether one holds the phone's audio, and keeps nothing of them. |
 | `USE_FULL_SCREEN_INTENT` | Keeps Ask first's question on screen during a call until you answer it, on phones that show pop-ups as Android does; without it, a minute. Given at install; if you turn it off in Android's settings, the question still waits in the shade, and in Ask first home says what it costs. Not used while the button over calls asks. |
 | `SYSTEM_ALERT_WINDOW` | For Ask first's *Record button over calls*, and nothing else is drawn with it. Not held until you switch the button on: the recorder then allows it, as the shell, or Android's own page does (*Display over other apps*); switched off, the recorder takes it back, and where none is running JemRec says it is still allowed. |
@@ -5985,8 +6142,8 @@ while it waited writes nothing. Until 0.28 a revive asked before the lock and no
 queued as Off came had USB debugging back on - reproduced in the unit tests,
 two revives queued and an Off between them. While JemRec is off with
 Developer options hidden, a revive (after a reboot, or a cable from a computer)
-turns Wireless debugging on to start the recorder and off again once it is up
-- since 1.5 by the recorder, as after any start, and no longer written down:
+turns Wireless debugging on to start the recorder and off again once it is up -
+since 1.5 by the recorder, as after any start, and no longer written down:
 until then On switched it on again for nothing. One found on that JemRec did
 not switch on goes off and is written down, as before.
 A recorder that dies while it waits out a call - a computer's cable pulled -
