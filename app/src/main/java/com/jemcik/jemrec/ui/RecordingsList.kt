@@ -1,7 +1,10 @@
 package com.jemcik.jemrec.ui
 
 import android.app.Application
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import com.jemcik.jemrec.recordings.Recording
+import com.jemcik.jemrec.recordings.RecordingCallerOverrides
 import com.jemcik.jemrec.recordings.RecordingMarks
 import com.jemcik.jemrec.recordings.RecordingTags
 import com.jemcik.jemrec.recordings.RecordingLibrary
@@ -64,6 +67,22 @@ internal class RecordingsList(
         RecordingMarks.Keep.set(app, listOf(recording.name), !recording.kept)
         reading.refresh()
         keepInFiles(listOf(recording))
+    }
+
+    suspend fun editCaller(recording: Recording, name: String): Boolean {
+        val caller = name.trim()
+        if (!recording.isBotim || caller.isEmpty()) return false
+        try {
+            withContext(Dispatchers.IO) {
+                RecordingCallerOverrides(app).use { it.save(recording.name, caller) }
+            }
+        } catch (e: SQLiteException) {
+            Log.w("JemRec", "Could not save recording caller override", e)
+            return false
+        }
+        clearSelection()
+        reading.refresh()
+        return true
     }
 
     /** The mark into the files too, so a reinstall finds it (RecordingTags):

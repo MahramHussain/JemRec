@@ -486,6 +486,7 @@ class MainViewModel @JvmOverloads constructor(
     override fun toggleKept(recording: Recording) = list.toggleKept(recording)
 
     fun keepSelected() = list.keepSelected()
+    internal suspend fun editCaller(recording: Recording, name: String): Boolean = list.editCaller(recording, name)
 
     fun showMore() = list.showMore()
 

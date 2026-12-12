@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +29,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
@@ -35,8 +37,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +63,7 @@ import com.jemcik.jemrec.recordings.Trash
 import com.jemcik.jemrec.ui.theme.JemRecColors
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -84,6 +91,13 @@ fun HomeScreen(
     val narrowing = state.recordingsNarrowing
     val narrowed = narrowingOf(state, vm, calls = false)
     val searchFocus = rememberSearchFocus(narrowed.searchOpen, narrowingAside)
+    val editable = state.selected.singleOrNull()?.let { selected ->
+        state.recordings.firstOrNull { it.name == selected && it.isBotim }
+    }
+    var editingCaller by rememberSaveable { mutableStateOf<String?>(null) }
+    if (editable != null && editable.name == editingCaller) {
+        EditRecordingCallerDialog(editable, vm, onDismiss = { editingCaller = null })
+    }
     // Entering selection blurs the field and drops the keyboard. The field
     // stays on screen as context - the query you searched by - but you are
     // picking rows now, not typing, so the keyboard should not be eating the
@@ -401,6 +415,11 @@ fun HomeScreen(
                         // deletes nothing is a question mark on a toolbar whose
                         // whole job is to be unambiguous.
                         if (state.selected.isNotEmpty() && !state.listUnread) {
+                            if (editable != null) {
+                                IconButton(onClick = { haptics.tap(); editingCaller = editable.name }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Edit caller name")
+                                }
+                            }
                             // Keep marks them all, or - when every one is
                             // kept already - takes the mark off them all. The
                             // icon says which: the one tapping will leave.
@@ -539,6 +558,42 @@ fun HomeScreen(
             // filtered list on its own and there is nothing to tap.
         }
     }
+}
+
+@Composable
+private fun EditRecordingCallerDialog(recording: Recording, vm: MainViewModel, onDismiss: () -> Unit) {
+    var name by rememberSaveable(recording.name) { mutableStateOf(recording.caller.orEmpty()) }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Edit caller name") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it; failed = false },
+                label = { Text("Caller name") },
+                singleLine = true,
+                enabled = !saving,
+                isError = failed,
+                supportingText = if (failed) ({ Text("Couldn't save the caller name. Try again.") }) else null,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && !saving,
+                onClick = {
+                    saving = true
+                    scope.launch {
+                        if (vm.editCaller(recording, name)) onDismiss() else failed = true
+                        saving = false
+                    }
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") } },
+    )
 }
 
 /** The tip over the recordings: how selection starts, with an x to put it away. */

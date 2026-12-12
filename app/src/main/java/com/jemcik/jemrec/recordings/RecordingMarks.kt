@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.core.content.edit
 import com.jemcik.jemrec.Prefs
 import com.jemcik.jemrec.calls.CallLogLookup
+import com.jemcik.jemrec.calls.VoipCallNotes
 
 /**
  * What the app remembers of each recording, by its file name: that it is
@@ -382,6 +383,7 @@ internal object RecordingMarks {
     fun withCallers(context: Context, recordings: List<Recording>): List<Recording> {
         val callers = CallLogLookup.labelsFor(context, recordings)
         val noted = if (recordings.any { it.parsedName?.app != null }) Callers.all(context) else emptyMap()
+        val overrides = if (recordings.any { it.isBotim }) RecordingCallerOverrides.read(context) else emptyMap()
         val named = recordings.map { recording ->
             val caller = callers[recording.name]
             val fromName = recording.parsedName
@@ -389,8 +391,16 @@ internal object RecordingMarks {
             // from its name, or from what was noted when it was saved, or it
             // is simply that app's call.
             val messenger = recording.app?.let { app -> noted[recording.name] ?: "$app call" }
+            val label = if (recording.isBotim) {
+                overrides[recording.name] ?: sequenceOf(fromName?.caller, noted[recording.name])
+                    .filterNotNull()
+                    .firstOrNull { !VoipCallNotes.isBotimOngoingStatus(it) }
+                    ?: "BOTIM call"
+            } else {
+                caller?.label ?: fromName?.caller ?: fromName?.number ?: messenger
+            }
             recording.copy(
-                caller = caller?.label ?: fromName?.caller ?: fromName?.number ?: messenger,
+                caller = label,
                 callerPhoto = caller?.photo,
                 number = caller?.number ?: fromName?.number,
                 callerFavorite = caller?.favorite ?: false,

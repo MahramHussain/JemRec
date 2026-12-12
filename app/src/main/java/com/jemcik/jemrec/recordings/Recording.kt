@@ -107,6 +107,7 @@ data class Recording(
 
     /** The messenger a call was in - "Viber" - or null for a phone call. */
     val app: String? get() = parsedName?.app?.let(VoipApps::labelForTag)
+    internal val isBotim: Boolean get() = parsedName?.app == VoipApps.BOTIM_TAG
 
     /** Whether [incoming] is known. A messenger call whose app did not say
      *  which way it went shows no arrow rather than a guessed one. */

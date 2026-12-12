@@ -62,9 +62,23 @@ class BotimCallNotesTest {
 
     @Test fun botimStatusTextIsNeverSavedAsTheCaller() {
         post(1030, start - 5_000, call("Incoming"))
-        post(1028, start, call("BOTIM", "Voice Call"))
+        post(1028, start, call("Ongoing Call", "Voice Call"))
 
         assertNull(VoipCallNotes.find(app, botim, start)?.name)
+    }
+
+    @Test fun botimOngoingStatusDoesNotDisplaceTheCallerFromTheRing() {
+        post(1030, start - 5_000, call("Amal Hassan", "Incoming"))
+        post(1028, start, call("Ongoing Call"))
+
+        val note = VoipCallNotes.find(app, botim, start)
+        assertEquals("Amal Hassan", note?.name)
+        assertEquals(true, note?.incoming)
+    }
+
+    @Test fun legacyOngoingNotesDoNotSupplyACaller() {
+        val encoded = VoipCallNotes.encode(VoipCallNotes.Note(botim, start, "Ongoing Call", null))
+        assertNull(VoipCallNotes.decode(encoded)?.name)
     }
 
     @Test fun botimChatNotificationsAndDisabledNamesAreIgnored() {
