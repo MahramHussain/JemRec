@@ -93,6 +93,18 @@ class RecordingPlayerTest {
         assertTrue(ShadowLog.getLogsForTag("JemRec").any { it.msg == "player: open, both sides in both ears" })
     }
 
+    @Test fun changingSpeedReachesExoPlayerAndSurvivesReopen() {
+        val uri = recording(2)
+        assertTrue(open(uri))
+        player.setSpeed(1.75f)
+        assertEquals(1.75f, exo().playbackParameters.speed, 0f)
+        assertTrue(open(uri, bothEars = false))
+        assertEquals(1.75f, exo().playbackParameters.speed, 0f)
+        player.setSpeed(2f)
+        assertEquals(2f, exo().playbackParameters.speed, 0f)
+        assertEquals(1f, exo().playbackParameters.pitch, 0f)
+    }
+
     @Test fun eachSideInItsOwnEarIsSaid() {
         assertTrue(open(recording(1), bothEars = false))
         assertTrue(ShadowLog.getLogsForTag("JemRec").any { it.msg == "player: open, each side in its own ear" })

@@ -242,6 +242,14 @@ class BehaviourTest : ScreenTest() {
         assertTrue(vm.state.value.log, vm.state.value.log.contains("No browser on this phone to open it"))
     }
 
+    @Test fun bookmarkBackupOffersCreateAndRestore() {
+        val vm = viewModel(Fixtures.ready().copy(screen = Screen.SETTINGS))
+        showApp(vm)
+        compose.onNodeWithText("Bookmark backup").performScrollTo().performClick()
+        compose.onNodeWithText("Create backup").assertIsDisplayed()
+        compose.onNodeWithText("Restore").assertIsDisplayed()
+    }
+
     @Test fun settingsKeepsItsPlaceAfterRecentlyDeleted() {
         // The scroll lived inside a branch Recently deleted replaces, and was
         // lost with it: Back came out at the top.
@@ -1390,6 +1398,17 @@ class BehaviourTest : ScreenTest() {
         assertEquals("$look", centre("OB").value, centre("MC").value, 0.5f)
         val photoBottom = compose.onNodeWithText("OB", useUnmergedTree = true).getBoundsInRoot().bottom
         assertTrue("$look: the pause key is under the photo", compose.onNodeWithContentDescription("Pause").getBoundsInRoot().top > photoBottom)
+    }
+
+    @Test fun playbackSpeedMenuChangesSpeed() {
+        val vm = viewModel(Fixtures.playing(waveform = null))
+        showApp(vm)
+        compose.onNodeWithContentDescription("Playback speed").performClick()
+        compose.onNodeWithText("1.5×").assertIsDisplayed()
+        compose.onNodeWithText("2×").assertIsDisplayed()
+        compose.onNodeWithText("1.75×").performClick()
+        compose.waitForIdle()
+        assertEquals(1.75f, vm.state.value.playbackSpeed, 0f)
     }
 
     @Test fun memosPlayingRowKeepsItsPhoto() = thePlayingRowKeepsItsPhoto(Look.MEMO)

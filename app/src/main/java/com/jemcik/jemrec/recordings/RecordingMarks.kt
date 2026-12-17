@@ -67,16 +67,16 @@ internal object RecordingMarks {
      *
      * A mark on the RECORDING, not the contact. The star in the list is the
      * address book's favourite contact, read-only here; this is the user
-     * saying "this call matters", one recording at a time. No bound: nothing
-     * else remembers it. A file the app may not write - one an earlier
-     * install made, which Android counts as nobody's after an uninstall - or
-     * one from before tags, keeps its mark here alone.
+     * saying "this call matters", one recording at a time. Keep the full set, including
+     * files Android will no longer let us tag. BookmarkBackup can mirror
+     * these and explicit removals in a user-selected document.
      *
      * Start fresh leaves it alone. The auto-delete settings it protects
      * against default to off after a reinstall, and the list reads the marks
      * back before auto-delete can ask.
      */
     object Keep {
+        private const val EXCEPTIONS = "bookmark_pending_and_removed"
         private const val KEY_KEPT = "kept_recordings"
 
         fun all(context: Context): Set<String> =
@@ -87,13 +87,63 @@ internal object RecordingMarks {
         fun set(context: Context, names: Collection<String>, kept: Boolean) {
             val now = all(context).toMutableSet()
             if (kept) now += names else now -= names.toSet()
-            Prefs.of(context).edit { putStringSet(KEY_KEPT, now) }
+            val extra = extras(context).toMutableSet()
+            for (name in names) {
+                val id = BookmarkBackup.id(name)
+                extra.remove("+$id")
+                if (kept) extra.remove("-$id") else extra.add("-$id")
+            }
+            save(context, now, extra)
+        }
+
+        private fun extras(context: Context) =
+            Prefs.of(context).getStringSet(EXCEPTIONS, emptySet()).orEmpty()
+
+        private fun save(context: Context, kept: Set<String>, extra: Set<String>) {
+            Prefs.of(context).edit {
+                putStringSet(KEY_KEPT, kept)
+                putStringSet(EXCEPTIONS, extra)
+            }
+        }
+
+        @Synchronized
+        fun snapshot(context: Context): Set<String> =
+            extras(context) + all(context).map { "+" + BookmarkBackup.id(it) }
+
+        @Synchronized
+        fun restore(context: Context, entries: Set<String>) {
+            if (entries.isEmpty()) return
+            val extra = extras(context).toMutableSet()
+            for (entry in entries) {
+                extra.remove((if (entry.startsWith("+")) "-" else "+") + entry.drop(1))
+                extra.add(entry)
+            }
+            val kept = all(context).filterTo(mutableSetOf()) { "-" + BookmarkBackup.id(it) !in extra }
+            save(context, kept, extra)
+        }
+
+        // A folder may be granted much later than the backup document.
+        @Synchronized
+        fun recover(context: Context, listed: Set<String>, tagged: List<String>) {
+            val extra = extras(context).toMutableSet()
+            val pending = extra.any { it.startsWith("+") }
+            if (!pending && tagged.isEmpty()) return
+            val kept = all(context).toMutableSet()
+            for (name in tagged) if ("-" + BookmarkBackup.id(name) !in extra) kept.add(name)
+            if (pending) for (name in listed) {
+                if (extra.remove("+" + BookmarkBackup.id(name))) kept.add(name)
+            }
+            if (extra != extras(context) || kept != all(context)) save(context, kept, extra)
         }
 
         @Synchronized
         internal fun renamed(context: Context, from: String, to: String) {
             val now = all(context)
-            if (from in now) Prefs.of(context).edit { putStringSet(KEY_KEPT, now - from + to) }
+            val extra = extras(context).toMutableSet()
+            val before = BookmarkBackup.id(from)
+            val after = BookmarkBackup.id(to)
+            for (sign in listOf("+", "-")) if (extra.remove(sign + before)) extra.add(sign + after)
+            save(context, if (from in now) now - from + to else now, extra)
         }
     }
 
@@ -330,6 +380,7 @@ internal object RecordingMarks {
         val unread = recordings.filter { it.name !in seen && it.parsedName != null }
         val results = unread.map { it.name to RecordingTags.read(context, it) }
         val found = results.mapNotNull { (name, result) -> result.getOrNull()?.let { name to it } }
+        Keep.recover(context, names, found.filter { it.second.kept }.map { it.first })
         val failed = results.count { it.second.isFailure }
         if (found.isNotEmpty() || failed > 0) {
             note(context, found, names)
@@ -345,8 +396,6 @@ internal object RecordingMarks {
     private fun note(context: Context, found: List<Pair<String, RecordingTags.Facts>>, listed: Set<String>) {
         val messages = found.filter { it.second.message }.map { it.first }
         if (messages.isNotEmpty()) Messages.mark(context, messages, listed)
-        val keeps = found.filter { it.second.kept }.map { it.first }
-        if (keeps.isNotEmpty()) Keep.set(context, keeps, kept = true)
         Directions.note(context, found.mapNotNull { (name, f) -> f.incoming?.let { name to it } }.toMap(), listed)
         Starts.note(context, found.mapNotNull { (name, f) -> f.startedAt?.let { name to Starts.Start(it, f.callAt) } }.toMap(), listed)
         Parts.mark(context, found.filter { it.second.part }.map { it.first }, listed)

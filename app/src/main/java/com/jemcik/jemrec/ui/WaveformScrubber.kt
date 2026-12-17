@@ -67,6 +67,7 @@ internal fun WaveformScrubber(
     playing: Boolean,
     modifier: Modifier = Modifier,
     positionNow: () -> Int? = { null },
+    speed: Float = 1f,
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val duration by rememberUpdatedState(durationMs)
@@ -99,11 +100,11 @@ internal fun WaveformScrubber(
         }
         placed.intValue = position
     }
-    LaunchedEffect(glide, playing) {
+    LaunchedEffect(glide, playing, speed) {
         if (!playing) return@LaunchedEffect
         while (true) {
             withInfiniteAnimationFrameMillis { frameMs ->
-                val at = glide.frame(frameMs, now() ?: reading, durationMs)
+                val at = glide.frame(frameMs, now() ?: reading, durationMs, speed)
                 // Drawn again once the head reaches another pixel, not every
                 // frame: on a phone-wide scrubber a minute-long call's moves
                 // a pixel in several frames, a half-hour one's in dozens, and
@@ -258,7 +259,7 @@ internal class PlayheadGlide(start: Int) {
 
     /** A frame at [now] (milliseconds), the sound being at [reading]: where
      *  to draw the head. */
-    fun frame(now: Long, reading: Int, durationMs: Int): Float {
+    fun frame(now: Long, reading: Int, durationMs: Int, speed: Float = 1f): Float {
         val elapsed = if (frameAt == NONE) 0f else (now - frameAt).toFloat()
         frameAt = now
         if (sought != NOT_DRAGGING) {
@@ -276,9 +277,9 @@ internal class PlayheadGlide(start: Int) {
             elapsed > LONG_FRAME_MS -> maxOf(head, at)
             // The sound going on: so does the head, at its pace give or take
             // a tenth, towards where it is - never a short step on the way.
-            goingOn -> head + (at - head).coerceIn(elapsed * SLOWER, elapsed * FASTER)
+            goingOn -> head + (at - head).coerceIn(elapsed * speed * SLOWER, elapsed * speed * FASTER)
             // The word still but ahead - it moves on in steps: caught up.
-            at > head -> minOf(at, head + elapsed * FASTER)
+            at > head -> minOf(at, head + elapsed * speed * FASTER)
             // Still, and not ahead: waited for.
             else -> head
         }.coerceIn(0f, max(0, durationMs).toFloat())

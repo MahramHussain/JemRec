@@ -1,5 +1,6 @@
 package com.jemcik.jemrec.ui
 
+import com.jemcik.jemrec.playback.PlaybackSpeed
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -94,6 +95,7 @@ interface RowEvents {
     fun stopPlaying()
 
     /** The player's button: the earpiece, or back to the speaker. */
+    fun chooseSpeed(speed: Float) = Unit
     fun chooseOutput(output: Output)
     fun toggleKept(recording: Recording)
     fun share(recording: Recording)
@@ -460,12 +462,31 @@ internal fun RowActions(recording: Recording, events: RowEvents, tint: Color, ke
  * the player's own bar has no room left for it at 360dp. Offered while the
  * phone has an earpiece and no headphones are in (EarWatch).
  */
-private fun earpieceSlot(state: UiState, events: RowEvents, tint: Color, on: Color): (@Composable () -> Unit)? =
-    if (state.earpieceOffered) {
-        { EarpieceButton(state.earpiece, events, tint, on) }
-    } else {
-        null
+private fun playerControls(state: UiState, events: RowEvents, tint: Color, on: Color): @Composable () -> Unit = {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            val expanded = remember { mutableStateOf(false) }
+            fun label(speed: Float) = speed.toString().removeSuffix(".0") + "×"
+            androidx.compose.material3.TextButton(
+                onClick = { expanded.value = true },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
+                modifier = Modifier.semantics { contentDescription = "Playback speed" },
+            ) {
+                Text(label(state.playbackSpeed), color = if (state.playbackSpeed == 1f) tint else on, maxLines = 1)
+            }
+            androidx.compose.material3.DropdownMenu(expanded.value, { expanded.value = false }) {
+                PlaybackSpeed.options.forEach { speed ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(label(speed)) },
+                        modifier = Modifier.semantics { selected = speed == state.playbackSpeed },
+                        onClick = { expanded.value = false; events.chooseSpeed(speed) },
+                    )
+                }
+            }
+        }
+        if (state.earpieceOffered) EarpieceButton(state.earpiece, events, tint, on)
     }
+}
 
 /**
  * The earpiece, or back to the loudspeaker. It shows where the recording
@@ -584,6 +605,7 @@ private fun Seeker(
             head = head,
             playing = state.playing && dragging == null,
             positionNow = events::positionNow,
+            speed = state.playbackSpeed,
         )
     } else {
         // Where the drag is, read when it ends. A tap, and TalkBack's adjust,
@@ -754,7 +776,7 @@ private fun MemoRow(recording: Recording, day: Day, state: UiState, events: RowE
         RowHead(
             modifier = Modifier.memoHead(taps = Modifier.rowTaps(recording, state, events), bottom = if (shows) 6.dp else 4.dp),
             avatar = { RowAvatar(recording, state, events) },
-            trailing = if (shows) earpieceSlot(state, events, tint = scheme.secondary, on = scheme.primary) else null,
+            trailing = if (shows) playerControls(state, events, tint = scheme.secondary, on = scheme.primary) else null,
         ) {
             RowName(recording, MaterialTheme.typography.bodyLarge)
             RowMeta(recording, day, MaterialTheme.typography.bodySmall, scheme.onSurfaceVariant)
@@ -898,7 +920,7 @@ private fun DeckPlaying(recording: Recording, day: Day, state: UiState, events: 
                 .rowTaps(recording, state, events)
                 .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 6.dp),
             avatar = { RowAvatar(recording, state, events) },
-            trailing = earpieceSlot(state, events, tint = scheme.secondary, on = scheme.onSurface),
+            trailing = playerControls(state, events, tint = scheme.secondary, on = scheme.onSurface),
         ) {
             RowName(recording, MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface))
             RowMeta(recording, day, deckMono, c.label)
@@ -1052,7 +1074,7 @@ private fun MultitrackPlaying(recording: Recording, day: Day, state: UiState, ev
                 modifier = Modifier.rowTaps(recording, state, events),
                 avatar = { RowAvatar(recording, state, events, container = c.panel, content = hue, edge = hue.copy(alpha = c.edge)) },
                 gap = 10.dp,
-                trailing = earpieceSlot(state, events, tint = c.control, on = MaterialTheme.colorScheme.primary),
+                trailing = playerControls(state, events, tint = c.control, on = MaterialTheme.colorScheme.primary),
             ) {
                 RowName(recording, multitrackName.copy(color = c.text))
                 RowMeta(recording, day, multitrackMono, c.muted)

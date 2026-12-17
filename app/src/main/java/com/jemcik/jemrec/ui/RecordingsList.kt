@@ -90,7 +90,20 @@ internal class RecordingsList(
      *  list has it - the preferences say it at once, the files take a write
      *  each. */
     private fun keepInFiles(recordings: List<Recording>) {
-        scope.launch(Dispatchers.IO) { RecordingTags.writeKept(app, recordings) }
+        scope.launch(Dispatchers.IO) {
+            val backup = com.jemcik.jemrec.recordings.BookmarkBackup
+            val linked = backup.linked(app)
+            val synced = runCatching { backup.sync(app) }.isSuccess
+            val written = RecordingTags.writeKept(app, recordings)
+            val warning = when {
+                !synced -> "Bookmark backup failed. Reconnect it in Settings."
+                !linked && written < recordings.size -> "Saved in this app only. Set up Bookmark backup in Settings before uninstalling."
+                else -> return@launch
+            }
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(app, warning, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     /** The selection toolbar's keep: marks every picked recording, or - when

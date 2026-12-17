@@ -1,5 +1,6 @@
 package com.jemcik.jemrec.capture
 
+import com.jemcik.jemrec.playback.PlaybackSpeed
 import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -70,6 +71,7 @@ class PlaybackService : MediaSessionService() {
 
     /** Stops the watch on Settings' "Both sides in both ears", which moves
      *  what plays at once (SessionPlayer.bothEarsChanged). */
+    private var stopWatchingSpeed: () -> Unit = {}
     private var stopWatchingBothEars: () -> Unit = {}
 
     /** What system_server sends: the screen going off and coming on, and
@@ -108,6 +110,8 @@ class PlaybackService : MediaSessionService() {
         running = true
         val focus = AndroidAudioFocus(this)
         val player = SessionPlayer(mainLooper, RecordingPlayer(this), focus, bothEars = { BothEarsSetting.of(this) })
+        player.setSpeed(PlaybackSpeed.of(this))
+        stopWatchingSpeed = Prefs.watch(this, PlaybackSpeed.KEY) { player.setSpeed(PlaybackSpeed.of(this)) }
         stopWatchingBothEars = Prefs.watch(this, BothEarsSetting.KEY) { this.player?.bothEarsChanged() }
         focus.listener = player::onFocusChange
         player.locked = keyguard().isKeyguardLocked
@@ -151,6 +155,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        stopWatchingSpeed()
         stopWatchingBothEars()
         SoundPosition.source = null
         runCatching { unregisterReceiver(events) }

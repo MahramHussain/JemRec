@@ -28,6 +28,20 @@ class MarkCapsTest {
 
     @Before fun setUp() {
         FakeStorage.forgetFileProviderFolders()
+        if (sharedStorage) FakeMediaStore.install()
+    }
+
+    // AndroidX FileProvider checks roots using "/" even on a Windows JVM.
+    // Exercise the same list and tag reads through the default MediaStore there.
+    private val sharedStorage = File.separatorChar == '\\'
+
+    private fun recordingFile(name: String, duration: Long = 0): File {
+        if (!sharedStorage) return FakeStorage.appFile(app, name).also {
+            if (duration > 0) FakeStorage.lasts(app, FakeStorage.appUri(app, it), duration)
+        }
+        val file = File(app.cacheDir, name).apply { writeBytes(ByteArray(64) { 1 }) }
+        FakeMediaStore.rows.add(FakeMediaStore.Row(FakeMediaStore.rows.size + 1L, name, durationMillis = duration, file = file))
+        return file
     }
 
     private val start = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).parse("20261001_000000")!!.time
@@ -109,7 +123,7 @@ class MarkCapsTest {
 
     /** Files for these names, read by the list as every recording is. */
     private fun onThePhone(vararg names: String) {
-        names.forEach { FakeStorage.appFile(app, it) }
+        names.forEach { recordingFile(it) }
         Recordings.list(app)
     }
 
@@ -128,13 +142,13 @@ class MarkCapsTest {
     @Test fun soTheShortCallRuleDoesNotTakeAnOldMessageForACall() {
         val old = dateName(start - 60_000)
         MessageMarks.mark(app, old)
-        val file = FakeStorage.appFile(app, old)
-        FakeStorage.lasts(app, FakeStorage.appUri(app, file), 3_000)
+        val file = recordingFile(old, 3_000)
         Recordings.list(app)
         MessageMarks.mark(app, minutes(2000).map(::dateName))
         Retention.setMinSeconds(app, 10)
         Retention.run(app)
         assertTrue(file.exists())
+        if (sharedStorage) assertFalse(FakeMediaStore.rows.single().trashed)
         assertTrue(Recordings.list(app).single().message)
     }
 
@@ -158,7 +172,7 @@ class MarkCapsTest {
      *  preferences empty. */
     private fun readBack(names: List<String>, facts: RecordingTags.Facts) {
         val bytes = OggSamples.splice(OggSamples.recording(), facts)
-        names.forEach { File(FakeStorage.appFolder(app), it).writeBytes(bytes) }
+        names.forEach { recordingFile(it).writeBytes(bytes) }
         Recordings.list(app)
     }
 

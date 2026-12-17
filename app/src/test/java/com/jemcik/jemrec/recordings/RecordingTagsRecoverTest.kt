@@ -44,6 +44,43 @@ class RecordingTagsRecoverTest {
         File(folder, name).writeBytes(if (facts == null) recording() else splice(recording(), facts))
     }
 
+    @Test fun backupDocumentFollowsChangesAndSurvivesClearedPreferences() {
+        FakeMediaStore.install()
+        val file = File(app.cacheDir, "bookmarks.txt").apply { writeText("") }
+        FakeMediaStore.rows.add(FakeMediaStore.Row(92, file.name, file = file))
+        val uri = android.content.ContentUris.withAppendedId(FakeMediaStore.collection, 92)
+        KeepMarks.set(app, listOf(untagged, kept), true)
+        assertTrue(runCatching { BookmarkBackup.link(app, uri, restore = false) }.exceptionOrNull() is SecurityException)
+        assertFalse(BookmarkBackup.linked(app))
+        PickerGrants.offer(uri)
+        BookmarkBackup.link(app, uri, restore = false)
+        KeepMarks.set(app, listOf(kept), false)
+        BookmarkBackup.sync(app)
+        com.jemcik.jemrec.Prefs.of(app).edit().clear().commit()
+        BookmarkBackup.link(app, uri, restore = true)
+        KeepMarks.recover(app, setOf(untagged, kept), listOf(kept))
+        assertEquals(setOf(untagged), KeepMarks.all(app))
+        file.writeText("Another document")
+        assertTrue(runCatching { BookmarkBackup.sync(app) }.isFailure)
+        assertEquals("Another document", file.readText())
+    }
+
+    @Test fun backupRestoresLateFilesAndOverridesStaleTags() {
+        KeepMarks.set(app, listOf(untagged, honor), true)
+        KeepMarks.set(app, listOf(kept), false)
+        val bytes = BookmarkBackup.encode(KeepMarks.snapshot(app))
+        assertFalse(bytes.decodeToString().contains("Priya"))
+        com.jemcik.jemrec.Prefs.of(app).edit().clear().commit()
+        KeepMarks.restore(app, BookmarkBackup.decode(bytes))
+        KeepMarks.recover(app, setOf(untagged, kept), listOf(kept))
+        assertEquals(setOf(untagged), KeepMarks.all(app))
+        KeepMarks.recover(app, setOf(honor), emptyList())
+        assertEquals(setOf(untagged, honor), KeepMarks.all(app))
+        KeepMarks.set(app, listOf(kept), true)
+        assertTrue("+" + BookmarkBackup.id(kept) in KeepMarks.snapshot(app))
+        assertTrue(runCatching { BookmarkBackup.decode(bytes.dropLast(1).toByteArray()) }.isFailure)
+    }
+
     private fun saveAll() {
         save(message, RecordingTags.Facts(message = true, incoming = true))
         save(telegram, RecordingTags.Facts(incoming = true, caller = "Priya Raman"))

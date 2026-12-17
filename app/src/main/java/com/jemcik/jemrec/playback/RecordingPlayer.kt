@@ -52,6 +52,8 @@ internal interface PlaybackEngine {
         fromMs: Int = 0,
     ): Boolean
 
+    fun setSpeed(speed: Float) = Unit
+
     /** False if it would not start: after an error the player stays down. */
     fun start(): Boolean
     fun pause()
@@ -202,6 +204,7 @@ internal class RecordingPlayer(private val context: Context) : PlaybackEngine {
             context.contentResolver.openInputStream(uri).use { check(it != null && it.read() >= 0) { "nothing to read" } }
             val (made, audio) = build(output, bothEars)
             player = made
+            made.setPlaybackSpeed(speed)
             renderer = audio
             // Shown where it opens, the player a little before it, on a fresh
             // decoder (OpusPreRoll.fresh): as a seek is.
@@ -279,6 +282,14 @@ internal class RecordingPlayer(private val context: Context) : PlaybackEngine {
             close()
             false
         }
+    }
+
+    private var speed = 1f
+
+    override fun setSpeed(speed: Float) {
+        this.speed = speed
+        clock.changeSpeed(speed, time.elapsedRealtime())
+        player?.setPlaybackSpeed(speed)
     }
 
     override fun start(): Boolean {

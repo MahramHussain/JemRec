@@ -50,6 +50,15 @@ internal class PlayClock {
 
     /** Where the sound starts from: the position it was started or sent to. */
     private var fromMs = 0L
+    private var speed = 1f
+
+    fun changeSpeed(value: Float, nowMs: Long) {
+        if (underWay) {
+            fromMs += ((nowMs - atMs) * speed.toDouble()).toLong()
+            atMs = nowMs
+        }
+        speed = value
+    }
 
     /** When the sound got under way from [fromMs], on SystemClock's
      *  elapsedRealtime; -1 while it has not. */
@@ -215,8 +224,8 @@ internal class PlayClock {
             return reportedMs
         }
         if (atMs < 0) return maxOf(fromMs, reportedMs)
-        val clocked = fromMs + (nowMs - atMs)
-        if (clocked < reportedMs || clocked > reportedMs + MOST_AHEAD_MS) {
+        val clocked = fromMs + ((nowMs - atMs) * speed.toDouble()).toLong()
+        if (clocked < reportedMs || clocked > reportedMs + (MOST_AHEAD_MS * speed).toLong()) {
             fromMs = reportedMs
             atMs = nowMs
             return reportedMs

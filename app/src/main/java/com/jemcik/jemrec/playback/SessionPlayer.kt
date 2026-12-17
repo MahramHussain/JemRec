@@ -91,9 +91,20 @@ internal class SessionPlayer(
             invalidateState()
         }
 
+    private var speed = 1f
+
+    fun setSpeed(value: Float) {
+        if (value == speed) return
+        speed = value
+        engine.setSpeed(value)
+        putRight = opened
+        invalidateState()
+    }
+
     override fun getState(): State {
         val state = State.Builder()
             .setAvailableCommands(COMMANDS)
+            .setPlaybackParameters(androidx.media3.common.PlaybackParameters(speed))
             .setAudioAttributes(attributes(output))
             .setPlayWhenReady(playing.wanted, why)
             .setPlaybackSuppressionReason(

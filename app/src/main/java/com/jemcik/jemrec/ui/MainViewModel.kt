@@ -1,5 +1,6 @@
 package com.jemcik.jemrec.ui
 
+import com.jemcik.jemrec.playback.PlaybackSpeed
 import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
@@ -195,6 +196,22 @@ class MainViewModel @JvmOverloads constructor(
 
     /** A reading of everything, for callers that only want the screen to
      *  catch up (Reading.refresh). */
+    fun linkBookmarks(uri: android.net.Uri, restore: Boolean) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { com.jemcik.jemrec.recordings.BookmarkBackup.link(app, uri, restore) }.isSuccess
+            }
+            refresh()
+            val message = when {
+                !ok -> "Could not link backup. Choose a writable JemRec backup or create a new one."
+                restore -> "Bookmarks restored. Backup linked."
+                else -> "Bookmark backup linked."
+            }
+            android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun refresh() = reading.refresh()
 
     private suspend fun refreshNow() = reading.now()
@@ -429,6 +446,11 @@ class MainViewModel @JvmOverloads constructor(
     fun screenResumed(resumed: Boolean) = playback.resumed(resumed)
 
     /** The player's earpiece button. */
+    override fun chooseSpeed(speed: Float) {
+        PlaybackSpeed.set(getApplication(), speed)
+        _state.update { it.copy(playbackSpeed = speed) }
+    }
+
     override fun chooseOutput(output: Output) = playback.choose(output)
 
     /** Settings' "Play recordings": saved, and what plays follows it. */

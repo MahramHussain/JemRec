@@ -12,6 +12,21 @@ class PlayClockTest {
 
     private val clock = PlayClock()
 
+    @Test fun speedChangesOnlyScaleTimeAfterTheChange() {
+        clock.startsFrom(100)
+        clock.underWay(0)
+        clock.changeSpeed(1.5f, 100)
+        assertEquals(350L, clock.position(200, true, 200, 1000))
+        clock.changeSpeed(1.75f, 200)
+        assertEquals(525L, clock.position(350, true, 300, 1000))
+        clock.pausedAt(350, 300, 1000)
+        clock.changeSpeed(2f, 400)
+        assertEquals(525L, clock.position(350, false, 500, 1000))
+        clock.resumes(350)
+        clock.underWay(500)
+        assertEquals(725L, clock.position(525, true, 600, 1000))
+    }
+
     @Test fun beforeTheSoundIsUnderWayThePlayerSaysWhere() {
         clock.startsFrom(10_000)
         assertEquals(10_000, clock.position(10_000, playing = true, nowMs = 5_000, durationMs = 60_000))

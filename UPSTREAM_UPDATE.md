@@ -1,5 +1,29 @@
 # Maintaining the JemRec BOTIM build
 
+## Changes in the 1.18.4 fork
+
+Update the installed fork in place before uninstalling. With the recording
+list loaded, choose **Settings → Saving → Bookmark backup → Create backup**.
+Save the file in Documents or another location that survives uninstall.
+JemRec updates it on individual and bulk bookmark changes. It contains
+SHA-256 hashes of recording filenames and their keep or remove decisions.
+It contains no audio. Keep the recordings separately with their original
+filenames. A missing bookmark from a previous install needs to be marked
+again if neither the file nor a backup remembers it.
+
+After a reinstall, grant access to the recordings and choose **Bookmark
+backup → Restore** before enabling auto-delete. Select the same backup
+file to grant access again. Its saved decisions override embedded marks
+for matching names, including marks removed from read-only files. The
+selected file becomes the active backup. If an update fails, create a new
+backup while the current installation still has the marks.
+
+The speed menu appears in the expanded player in Memo, Deck and Multitrack.
+Its setting applies to playback only. When updating upstream, check that
+speed survives a route change, a seek and a pause, and that the waveform
+and media session follow playback. Check backup creation, bulk changes and
+restore with a test recording from an older installation.
+
 ## Starting point
 
 Inspected on 2026-12-04. The checked-out branch is `feature/botim-support`.

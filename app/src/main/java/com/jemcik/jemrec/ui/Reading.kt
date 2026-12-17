@@ -1,5 +1,6 @@
 package com.jemcik.jemrec.ui
 
+import com.jemcik.jemrec.playback.PlaybackSpeed
 import android.app.Application
 import com.jemcik.jemrec.adb.AdbTransport
 import com.jemcik.jemrec.calls.AfterCall
@@ -93,6 +94,7 @@ internal fun asSaved(app: Application, state: UiState): UiState = state.copy(
     afterCallNotice = AfterCall.enabled(app),
     playThrough = PlayThroughSetting.of(app),
     bothEars = BothEarsSetting.of(app),
+    playbackSpeed = PlaybackSpeed.of(app),
     offMode = DebugSwitchesOff.mode(app),
     startWithoutWifi = StartWithoutWifi.enabled(app),
     autoDeleteAfterDays = Retention.maxAgeDays(app),

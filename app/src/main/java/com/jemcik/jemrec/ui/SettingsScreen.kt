@@ -466,6 +466,7 @@ fun SettingsScreen(
                     onClick = vm::showTrash,
                 )
             }
+            row { BookmarkBackupRow(vm) }
         }
 
         SettingsGroup("Notifications and shortcuts") {

@@ -190,6 +190,7 @@ data class UiState(
 
     /** Settings' "Both sides in both ears" (BothEarsSetting). */
     val bothEars: Boolean = true,
+    val playbackSpeed: Float = 1f,
     /** The phone has an earpiece, so Settings offers "Play recordings"
      *  (EarWatch.hasEarpiece). */
     val earpieceAvailable: Boolean = false,
