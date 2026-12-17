@@ -89,7 +89,10 @@ class LogLinesTest {
          *  logcat, the revive log, the recorder's log, the call report, the
          *  debug receiver's answers, and the app's own notifications as
          *  `dumpsys notification` shows them (review rounds 25, 26), and any
-         *  variable a `diag(...)` answer is kept in (matched(); round 27).
+         *  variable a `diag(...)` answer is kept in (matched(); round 27); a
+         *  report by any name (`talk_report`, kept from a check's own call)
+         *  and its lines (`lines[i + 1]`), which went unread (review,
+         *  2026-12-14).
          *  Not read: the app's preferences file and a recording's tags as the
          *  checks read them (keys and tags in their own XML and Ogg framing),
          *  the app's own text in uiautomator dumps, mixed with Android's, nor
@@ -98,7 +101,8 @@ class LogLinesTest {
          *  of dumpsys, content queries) is Android's own text. */
         const val OURS = """(?:log\(\)|notes\b(?:\(\))?|sh\("dumpsys notification[^"]*"\)|""" +
             """revive_since\(|revive_log\(|sh\(daemon_log\)|capture_log\(\)|fresh\(\)|""" +
-            """sh\("cat /data/local/tmp/jemrec-capture|(?:log_text|text|since|seen|said|report|after|line|l)\b)"""
+            """sh\("cat /data/local/tmp/jemrec-capture|""" +
+            """(?:log_text|text|since|seen|said|(?:\w+_)?report|after|lines?|l)\b(?:\[[^\]\n]*\])?)"""
 
         /** The literal text of every match on our own lines: each literal run
          *  of a regex, and for `"..." in`, the text before any f-string field.
@@ -147,8 +151,9 @@ class LogLinesTest {
          *  lines was checked by its first piece only (review round 24). */
         const val LITERALS = """$STR(?:$GAP*$STR)*"""
 
-        /** Android's own words in what [OURS] reads: the notification dump
-         *  frames the app's text in its own record format. */
+        /** Words in what [OURS] reads that are not the app's: Android's own
+         *  (the notification dump frames the app's text in its own record
+         *  format), and the checks' own stand-ins'. */
         val ANDROIDS = setOf(
             "NotificationRecord(",
             // The notification dump's word for a record's channel; the id
@@ -164,6 +169,10 @@ class LogLinesTest {
             // ours (review r11c, L2).
             "Process:",
             "Timestamp:",
+            // The check's own stand-in for the user, while adbd is down
+            // (USER_ON, off_after_call): its lines, not the app's.
+            "never off",
+            "on, note",
         )
 
         /** The text of [LITERALS]' pieces, joined as Python joins them. */
@@ -560,6 +569,10 @@ class LogLinesTest {
                 "newest exit reason 10" to listOf("\"newest exit \${newest?.let {", "\"reason \${it.reason} importance "),
                 "debugging off: the recorder says OFF NOW" to
                     listOf("\"debugging off: the recorder says \${reply ?: \"nothing\"}\"", "OFF_NOW = \"OFF NOW\""),
+                "debugging off: the recorder says OFF AFTER CALL" to listOf(
+                    "\"debugging off: the recorder says \${reply ?: \"nothing\"}\"",
+                    "OFF_AFTER_CALL = \"OFF AFTER CALL\"",
+                ),
                 "debugging back on: USB_DEBUGGING" to listOf(
                     "\"debugging back on: \${off.inOrderBackOn().joinToString { it.name }}\"",
                     "DebugSwitch.USB_DEBUGGING",

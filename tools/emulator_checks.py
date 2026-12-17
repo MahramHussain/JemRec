@@ -199,6 +199,11 @@ through the real app and daemon, checking what each one leaves behind:
   debugging-off  set to Turn all debugging off: off has the recorder switch
               Wireless and USB debugging off and go, adb with it; on puts all
               of it back and starts the recorder again
+  off-after-call  Turn all debugging off during a call: the recorder
+              switches it off once the call ends, and a USB debugging the
+              user then switches on stays on - also where the app cannot
+              read it; a recorder lost while it waits leaves its off to the
+              app where it reads on, and the off undone where it cannot
   off-just-left  Off from the background, JemRec 20 s off the screen and
               no call up: the process lives (the call service is not sent
               to the foreground, which Android refused)
@@ -706,6 +711,26 @@ def follow_left_open():
                             f"boot it with --wipe")
 
 
+def start_without_wifi_off_in_file(prefs=f"{APP_DIR}/{PREFS}", tmp="/data/local/tmp/jemrec-prefs.xml"):
+    """Start without Wi-Fi switched off in JemRec's own preferences file,
+    the app stopped first, for set_up before it opens the app: no diag
+    without the open, and the open's revive is what opens the port. The
+    file is read again at the app's next start; written back through cat,
+    so it keeps its owner, mode and SELinux label. Its backup too, where a
+    write cut short left one: Android reads that in the file's place
+    (SharedPreferencesImpl.loadFromDisk). True if it was on."""
+    on = '<boolean name="start_without_wifi" value="true" />'
+    both = f"{prefs} {prefs}.bak"
+    sh(f"am force-stop {PKG}")
+    if on not in su(f"cat {both} 2>/dev/null"):
+        return False
+    off = on.replace('"true"', '"false"')
+    su(f"for f in {both}; do [ -f $f ] && sed 's|{on}|{off}|' $f > {tmp} && cat {tmp} > $f; done; rm -f {tmp}")
+    if on in su(f"cat {both} 2>/dev/null"):
+        raise RuntimeError("Start without Wi-Fi still on in JemRec's own preferences file")
+    return True
+
+
 def close_left_open():
     """The port follow_left_open found closed, as a computer's `adb usb`
     does, and adb back on the emulator's own transport for the checks."""
@@ -942,6 +967,21 @@ def set_up(apk):
     quietly(su, f"pm enable {PKG}/.capture.CallMonitorService")
     print(f"installing {apk}")
     adb("install", "-r", apk, check=True, timeout=SLOW_ADB_S)
+    # Start without Wi-Fi off before the app first runs at this boot - the
+    # open below. A check that lost adb before its cleanup left it on
+    # (start_without_wifi on the Android 12 AVD, 2026-12-16): the open's
+    # revive opened the port 12 s in, in the middle of the token's broadcast,
+    # the emulator's own transport went with it, and set_up failed on both of
+    # the run's fresh boots - follow_left_open looks only as the boot ends.
+    if start_without_wifi_off_in_file():
+        print("     (Start without Wi-Fi was left on: switched off in JemRec's own file before it opened)")
+    # And a port a run cut short left open at this boot, closed now the
+    # switch is off (follow_left_open) - before the open, whose revive would
+    # close it itself, the switch off, at some moment of the token's
+    # broadcast (PortChange's CLOSE); closed after, as before 1.18.4, the
+    # revive had left it as it was, the switch still on.
+    if _left_open:
+        close_left_open()
     for permission in ("READ_CALL_LOG", "READ_CONTACTS", "POST_NOTIFICATIONS"):
         sh(f"pm grant {PKG} android.permission.{permission}")  # NOTIFICATIONS fails before 13: fine
     # Setup grants this to the app over its own ADB session, and these checks
@@ -968,10 +1008,6 @@ def set_up(apk):
     # 16 AVD's next boot, whose first revive opened the port before
     # start_without_wifi was watching (2026-10-28).
     set_prefs(start_without_wifi=False)
-    # And a port a run cut short left open at this boot, closed now the
-    # switch is off (follow_left_open).
-    if _left_open:
-        close_left_open()
     # And the screenshots' invented calls off (tools/shoot.py, DemoRecordings):
     # left on, the waveforms are the invented ones and nothing is kept - the
     # waveform check failed on the Android 12 and 13 AVDs, 2026-10-23.
@@ -1020,6 +1056,12 @@ def set_up(apk):
     # out, as on 2026-10-26; early_end's file filling the storage; a look
     # other than Memo, whose words the checks read (review, 2026-11-18).
     set_prefs(off_mode=None, look="MEMO", light_dark="PHONE")
+    # And developer_options_read's and debugging_off_hidden's: the debug hide
+    # (kept across starts, in the diag preferences) and the word, which left
+    # on would have every later check read both settings as 0 (1.18.3's
+    # review round 1).
+    diag("hidesettings", "--ez", "on", "false")
+    set_prefs(setup_dev_options_confirmed=None)
     su("rm -f /data/local/tmp/jemrec-fill")
     allow_wifi()
     start_recorder()
@@ -2239,14 +2281,19 @@ def prepare_fake_call():
         adb("push", PROBE_JAR, "/data/local/tmp/voip-probe.jar", check=True, timeout=SLOW_ADB_S)
 
 
-def fake_call_up(tone=False):
+def fake_call_up(tone=False, tone_after=0, sway=False, leak=False, speech=False):
     """A stand-in for a messenger call, run as the shell: the audio mode at
-    MODE_IN_COMMUNICATION, call audio playing - silence, or a tone - the
-    microphone open."""
+    MODE_IN_COMMUNICATION, call audio playing - silence, or a tone, from
+    tone_after seconds on if given, 6 dB softer every other 2 s of the
+    phone's clock if sway, a voice's spectrum instead and MicFeedProbe's
+    leak flag made as it starts if leak, a talker instead and the flag made
+    holding its start if speech - the microphone open."""
     prepare_fake_call()
     sh(f"rm -f {FAKE_CALL_LOG}")
+    sound = (" tone" + (f" {tone_after}" if tone_after else "") + (" sway" if sway else "")
+             + (" leak" if leak else "") + (" speech" if speech else "")) if tone else ""
     sh("CLASSPATH=/data/local/tmp/voip-probe.jar setsid nohup app_process / "
-       f"com.jemcik.jemrec.probe.FakeCallProbe 60{' tone' if tone else ''} < /dev/null > {FAKE_CALL_LOG} 2>&1 &")
+       f"com.jemcik.jemrec.probe.FakeCallProbe 60{sound} < /dev/null > {FAKE_CALL_LOG} 2>&1 &")
     wait_for(lambda: "mode=3" in sh(f"cat {FAKE_CALL_LOG}"), 15, "the stand-in call's audio mode")
 
 
@@ -2443,6 +2490,585 @@ def mode_switch():
     assert copy and float(copy.group(1)) > -40, f"the copy did not have the tone in it:\n{report}"
     assert "voice call" in report and "What was playing" in report, f"no look at what was playing:\n{report}"
     return f"{recorded}; call capture, mixer, call capture, the copy's tone at {copy.group(1)} dB"
+
+
+MIC_FEED_LOG = "/data/local/tmp/micfeed.txt"
+# The voice fed to the recorder's microphone in quiet_side: quiet, as issue
+# #198's POCO F1 gave its owner's (the Honor gives -23 dBFS at the ear).
+QUIET_VOICE_DBFS = -40
+
+
+def quiet_side():
+    """The user's side raised where it comes quiet (MicLevel, 1.18), in a
+    phone call moved to the mixer as mode_switch moves it. The emulators
+    run with -no-audio, so their microphone hears nothing: a voice at -40
+    dBFS is fed to every MIC capture - the recorder's side, and not the
+    stand-in call's - through an audio policy's injector (MicFeedProbe),
+    put in before the recorder opens its microphone. The stand-in moves the
+    call to the mixer three times: silent, where the side must be raised;
+    silent for a few seconds, then its tone: the other side, played at -15
+    dBFS (its copy reads about -13 on the 17 image), louder than yours
+    raised to -25, must be brought down to meet it
+    (1.18.1); and playing its tone from the start, the other side talking,
+    where yours must come as fed, and theirs stays brought down: your level
+    learnt anew with the capture, the cut holds until yours is heard again.
+    Before Android 14 the shell may not copy a call's audio, and no call
+    goes through the mixer."""
+    if int(sh("getprop ro.build.version.sdk").strip()) < 34:
+        return "no copy of a call's audio before Android 14: no call through the mixer to raise a side in"
+    voice_path = r"recording: the call's voice path \(audio mode 2"
+    to_mixer = r"recording: the call plays through the mixer now \(audio mode 3\)"
+    back = r"recording: the call is back on the modem's voice path \(audio mode 2\)"
+    rings, answers, paths = count(r"callwatch: ringing"), count(r"off-hook \("), count(voice_path)
+    try:
+        prepare_fake_call()
+        sh(f"rm -f {MIC_FEED_LOG}")
+        # Fed for longer than the waits below can take, all of them at their
+        # cap: 42 s to the call's voice path, then three passes of 43 to 51 s.
+        sh("CLASSPATH=/data/local/tmp/voip-probe.jar setsid nohup app_process / "
+           f"com.jemcik.jemrec.probe.MicFeedProbe {QUIET_VOICE_DBFS} 240 < /dev/null > {MIC_FEED_LOG} 2>&1 &")
+        wait_for(lambda: "fed: ok" in sh(f"cat {MIC_FEED_LOG}"), 15, "the voice fed to the microphone")
+        adb("emu", "gsm", "call", CONTACT)
+        wait_more(r"callwatch: ringing", rings, 15, f"{CONTACT} to ring")
+        time.sleep(2)
+        answer_ring(f"the call from {CONTACT}")
+        wait_more(r"off-hook \(", answers, 15, f"the call from {CONTACT} to be answered")
+        wait_more(voice_path, paths, 10, "the call to start on its voice path")
+        # The second: the tone 8 s after the stand-in starts, your voice heard
+        # alone on the mixer before it (1.5 s of it at least: the warm-up, and
+        # the second the balance waits for). Simulated with the tone at 6 s,
+        # a switch to the mixer 3.5 s after the start left too little of it
+        # (review, 2026-12-13); the AVDs switch within about a second. Before
+        # the tone from the start: their level is kept from one stretch to
+        # the next, so after it the cut would start before the tone, over the
+        # stand-in's silence, and a stretch with no tone at all would pass
+        # (review, 2026-12-13).
+        for tone, after, seconds in ((False, 0, 10), (True, 8, 14), (True, 0, 6)):
+            # Counted first: a pass must not take the one before's lines.
+            mixers, backs = count(to_mixer), count(back)
+            # The call settled on its voice path, as mode_switch lets it.
+            time.sleep(2)
+            fake_call_up(tone=tone, tone_after=after)
+            wait_more(to_mixer, mixers, 10, "the switch to the mixer")
+            time.sleep(seconds)
+            fake_call_down()
+            wait_more(back, backs, 10, "the switch back to the call capture")
+        time.sleep(2)
+        adb("emu", "gsm", "cancel", CONTACT)
+        recorded = exact("_in_TestKept")
+    except Exception as e:
+        raise RuntimeError(f"{e}\n{what_happened()}\nthe feed: {sh(f'cat {MIC_FEED_LOG}')[-600:]}") from e
+    finally:
+        # Its own adb shell: a pkill on one line with the launch would match it.
+        quietly(sh, "pkill -f '[M]icFeedProbe'")
+        quietly(fake_call_down)
+        adb("emu", "gsm", "cancel", CONTACT)
+        try:
+            wait_for(phone_idle, 10, "")
+        except TimeoutError:
+            print("     (the call would not end after quiet_side)")
+    report = diag("callreport")
+    stretches = re.findall(r"\d s  (the call capture|the mixer)", report)
+    assert stretches == ["the call capture", "the mixer", "the call capture", "the mixer", "the call capture",
+                         "the mixer", "the call capture"], f"stretches {stretches}:\n{report}"
+    # Your side's level in each stretch on the mixer: the line after the
+    # stretch's own (diag's answer comes as logcat lines, each prefixed).
+    lines = report.splitlines()
+    lefts = [float(m.group(1)) for i, line in enumerate(lines[:-1]) if "the mixer: " in line
+             for m in [re.search(r"left \(you, the microphone\) (-[\d.]+) dB", lines[i + 1])] if m]
+    assert len(lefts) == 3, f"no level of your side in each stretch on the mixer (the feed did not reach it?):\n{report}"
+    rights = [float(m.group(1)) if m else None for i, line in enumerate(lines[:-1]) if "the mixer: " in line
+              for m in [re.search(r"right \(the other side, the copy\) (-[\d.]+) dB", lines[i + 1])]]
+    # Each part as the report writes it whole (LogLinesTest).
+    side = re.search(r"Your side: raised by up to \+([\d.]+) dB, \+([\d.]+) dB on average while you spoke", report)
+    voice = re.search(r"your voice came in at (-[\d.]+) dB", report)
+    assert side and voice, f"your side not raised:\n{report}"
+    most, came = float(side.group(1)), float(voice.group(1))
+    # The voice reached the microphone at the level it was fed, about: the
+    # level the report measures is the bursts' with their fades.
+    assert abs(came - QUIET_VOICE_DBFS) <= 3, f"your voice came in at {came} dB, fed at {QUIET_VOICE_DBFS}:\n{report}"
+    assert 10 <= most <= 18, f"raised by up to {most} dB:\n{report}"
+    # Raised with the other side silent; as it came with their tone playing.
+    assert lefts[0] >= lefts[2] + 6, f"your side's stretches on the mixer at {lefts}:\n{report}"
+    assert "nothing came from the other side" not in report, f"the tone was not heard as the other side:\n{report}"
+    # Their tone brought down to meet your side, raised to -25 dBFS: by the
+    # gap (all of it from 6 dB), 18 dB at most (MicLevel.cutFor, 1.18.2).
+    theirs = re.search(r"Their side: brought down by up to ([\d.]+) dB to meet yours", report)
+    theirs_in = re.search(r"their voice came in at (-[\d.]+) dB", report)
+    assert theirs and theirs_in, f"their side not brought down:\n{report}"
+    cut, loud = float(theirs.group(1)), float(theirs_in.group(1))
+    assert loud + 25 >= 6, f"their tone came in at {loud} dB, under the 6 dB a whole cut needs:\n{report}"
+    assert abs(cut - min(18, loud + 25)) <= 1.5, f"their side at {loud} dB brought down by {cut} dB:\n{report}"
+    # In the file: the third stretch, their tone throughout, held brought
+    # down by the cut. Read from the recording's own levels, not the
+    # report's sum: a cut said and not applied fails here.
+    assert len(rights) == 3 and rights[2] is not None, f"no level of their side on the third mixer stretch:\n{report}"
+    # Under it a little, never over: the zeros at the stretch's ends, before
+    # the copy carries the tone and after the stand-in goes, pull its level
+    # down (simulated: 0.2 to 1.1 dB under). A cut ramped up again from 0
+    # comes 0.3 to 2.1 dB over, by how late the tone starts in the stretch:
+    # over 0.5 up to 0.4 s late (review, simulated, 2026-12-13).
+    assert -2.5 <= rights[2] - (loud - cut) <= 0.5, \
+        f"their tone at {rights[2]} dB in the file's third mixer stretch, in at {loud} and cut {cut}:\n{report}"
+    return (f"{recorded}; your side fed at {QUIET_VOICE_DBFS} dBFS came in at {came} dB, raised by up to +{most} dB: "
+            f"{lefts[0]} dB on the mixer with the other side silent, {lefts[2]} dB with their tone; "
+            f"their tone in at {loud} dB, brought down by up to {cut} dB, {rights[2]} dB in the file")
+
+
+MIC_FEED_LEAK_FLAG = "/data/local/tmp/micfeed-leak"
+# How far under the stand-in's voice MicFeedProbe plays it into the
+# recorder's microphone in speaker_leak: as the Honor's speaker brought the
+# other side back (WhatsApp, 2026-12-13: 4 dB over their copy brought down).
+LEAK_UNDER_DB = 6
+# speaker_leak's second call: your voice, loud, talking through all of
+# theirs with none of theirs in the microphone.
+TALK_THROUGH_DBFS = -25
+
+
+def speaker_leak():
+    """The other side's voice coming back into the recorder's microphone, as
+    on the speaker, brought down under their side (MicLevel, 1.18.2), in two
+    phone calls the stand-in moves to the mixer, as quiet_side's. The
+    stand-in plays a voice's spectrum - a tone teaches nothing of their
+    voice in the microphone - at -15 dBFS, 6 dB softer every other 2 s of the
+    phone's clock, and makes MicFeedProbe's flag as it starts; MicFeedProbe
+    feeds every MIC capture a quiet voice of yours (quiet_side's) and, while
+    the flag is there, the stand-in's voice 6 dB under it by the same clock:
+    their voice on the speaker, rising and falling with their copy. The
+    check stops the stand-in before it removes the flag: their copy ends at
+    once, and the feed plays out what it has written. Their voice a moment
+    past their copy is never counted as following it; their copy a moment
+    past their voice was, and in the other order the adb call between took
+    the r the check reads under 0.5 (review, simulated, 2026-12-14: 4 of 10
+    phases with 200 ms of copy alone).
+
+    The first call: your voice heard alone for 8 s, then their voice for 16
+    s; then a second stretch with their voice throughout, the call's volume
+    turned up 10 s into it and back down 10 s later. The report must say
+    their voice in your microphone was learnt (about 6 dB under their
+    copy), taken for theirs (rising and falling with it), and brought down:
+    by the cut on their side and 14 dB more; that the volume moved and it
+    was learnt again (the feed's voice does not move with it: learnt the
+    same); and the second stretch's file must hold your side well under
+    theirs. The second call: no leak, your
+    voice loud through all of theirs, never shown to follow it: nothing
+    brought down, your side as it came in the file. Before Android 14 the
+    shell may not copy a call's audio, and no call goes through the mixer."""
+    if int(sh("getprop ro.build.version.sdk").strip()) < 34:
+        return "no copy of a call's audio before Android 14: no call through the mixer for a voice to come back in"
+    voice_path = r"recording: the call's voice path \(audio mode 2"
+    to_mixer = r"recording: the call plays through the mixer now \(audio mode 3\)"
+    back = r"recording: the call is back on the modem's voice path \(audio mode 2\)"
+
+    def logs():
+        return (f"the stand-in: {sh(f'cat {FAKE_CALL_LOG}')[-600:]}\n"
+                f"the feed: {sh(f'cat {MIC_FEED_LOG}')[-600:]}")
+
+    def call(feed_dbfs, leak, stretches):
+        """A call with MicFeedProbe at [feed_dbfs], its leak on if [leak];
+        each stretch on the mixer the stand-in's voice from [after] s, for
+        [seconds] s of it, the call's volume a step up at each of [ups] s
+        of it and back down 10 s later. The recording's name and the
+        report."""
+        rings, answers, paths = count(r"callwatch: ringing"), count(r"off-hook \("), count(voice_path)
+        try:
+            prepare_fake_call()
+            sh(f"rm -f {MIC_FEED_LOG} {MIC_FEED_LEAK_FLAG}")
+            # Fed for longer than the waits below can take, all at their cap.
+            sh("CLASSPATH=/data/local/tmp/voip-probe.jar setsid nohup app_process / "
+               f"com.jemcik.jemrec.probe.MicFeedProbe {feed_dbfs} 240"
+               + (f" leak {LEAK_UNDER_DB}" if leak else "") + f" < /dev/null > {MIC_FEED_LOG} 2>&1 &")
+            wait_for(lambda: "fed: ok" in sh(f"cat {MIC_FEED_LOG}"), 15, "the voice fed to the microphone")
+            adb("emu", "gsm", "call", CONTACT)
+            wait_more(r"callwatch: ringing", rings, 15, f"{CONTACT} to ring")
+            time.sleep(2)
+            answer_ring(f"the call from {CONTACT}")
+            wait_more(r"off-hook \(", answers, 15, f"the call from {CONTACT} to be answered")
+            wait_more(voice_path, paths, 10, "the call to start on its voice path")
+            for after, seconds, ups in stretches:
+                mixers, backs = count(to_mixer), count(back)
+                # Counted, as the feed's log keeps the stretch before's.
+                leaks = sh(f"cat {MIC_FEED_LOG}").count("fed: leak on")
+                # The call settled on its voice path, as mode_switch lets it.
+                time.sleep(2)
+                fake_call_up(tone=True, tone_after=after, sway=True, leak=True)
+                wait_more(to_mixer, mixers, 10, "the switch to the mixer")
+                # By the stand-in's own count of its voice, not the Mac's
+                # clock: the switch and the sound's start each take a while.
+                for up in ups:
+                    for at, key in ((up, "KEYCODE_VOLUME_UP"), (up + 10, "KEYCODE_VOLUME_DOWN")):
+                        wait_for(lambda at=at: f"fakecall: sound {at} s" in sh(f"cat {FAKE_CALL_LOG}"),
+                                 after + at + 15, f"{at} s of the stand-in's voice")
+                        # In a call the keys move the call's volume. Up
+                        # first, then down: quieten() leaves the call's
+                        # stream at its lowest, 1, where a press down moves
+                        # nothing; up then down moves it twice from there or
+                        # from Android's default and leaves it as it was.
+                        # Only at its highest would up move nothing, and no
+                        # check turns it up there (review, 2026-12-14).
+                        sh(f"input keyevent {key}")
+                wait_for(lambda: f"fakecall: sound {seconds} s" in sh(f"cat {FAKE_CALL_LOG}"),
+                         after + seconds + 15, f"{seconds} s of the stand-in's voice")
+                if leak:
+                    wait_for(lambda: sh(f"cat {MIC_FEED_LOG}").count("fed: leak on") > leaks, 1,
+                             "the feed to play their voice")
+                # Their copy stopped first, then their voice (above).
+                fake_call_down()
+                sh(f"rm -f {MIC_FEED_LEAK_FLAG}")
+                wait_more(back, backs, 10, "the switch back to the call capture")
+            time.sleep(2)
+            adb("emu", "gsm", "cancel", CONTACT)
+            recorded = exact("_in_TestKept")
+        except Exception as e:
+            raise RuntimeError(f"{e}\n{what_happened()}\n{logs()}") from e
+        finally:
+            # Its own adb shell: a pkill on one line with the launch would match it.
+            quietly(fake_call_down)
+            quietly(sh, f"rm -f {MIC_FEED_LEAK_FLAG}")
+            quietly(sh, "pkill -f '[M]icFeedProbe'")
+            quietly(adb, "emu", "gsm", "cancel", CONTACT)
+            try:
+                wait_for(phone_idle, 10, "")
+            except TimeoutError:
+                print("     (the call would not end after speaker_leak)")
+        return recorded, diag("callreport")
+
+    def mixer_levels(report):
+        """Each stretch on the mixer, its file's left and right, dB."""
+        lines = report.splitlines()
+        found = []
+        for i, line in enumerate(lines[:-1]):
+            if "the mixer: " in line:
+                left = re.search(r"left \(you, the microphone\) (-[\d.]+) dB", lines[i + 1])
+                right = re.search(r"right \(the other side, the copy\) (-[\d.]+) dB", lines[i + 1])
+                found.append((float(left.group(1)) if left else None, float(right.group(1)) if right else None))
+        return found
+
+    # The second stretch long, as its first 4 s or so, before their voice is
+    # shown to follow, count in its level as they came: about 5 dB under
+    # their side over 40 s, about 2 dB over it as it came (estimated from the
+    # fed levels, the copy reading 2 dB over what the stand-in plays).
+    recorded, report = call(QUIET_VOICE_DBFS, True, ((8, 16, ()), (0, 40, (10,))))
+    # Each part as the report writes it whole (LogLinesTest).
+    down = re.search(r"Their voice in your microphone: brought down by up to ([\d.]+) dB", report)
+    learnt = re.search(r"your microphone ([\d.]+) dB (under|over) the loudest of their side while they spoke", report)
+    follows = re.search(r"rising and falling with it at r (-?[\d.]+)", report)
+    over = re.search(r"you heard over them for ([\d.]+) s", report)
+    cut = re.search(r"Their side: brought down by up to ([\d.]+) dB to meet yours", report)
+    theirs_in = re.search(r"their voice came in at (-[\d.]+) dB", report)
+    for part, what in ((down, "their voice in your microphone brought down"), (learnt, "how loud it came"),
+                       (follows, "whether it rose and fell with theirs"), (over, "how long you were heard over them"),
+                       (cut, "their side brought down"), (theirs_in, "how loud their side came")):
+        assert part, f"the report says nothing of {what}:\n{report}"
+    coupling = float(learnt.group(1)) * (-1 if learnt.group(2) == "under" else 1)
+    r, most, heard = float(follows.group(1)), float(down.group(1)), float(over.group(1))
+    cut_db, loud = float(cut.group(1)), float(theirs_in.group(1))
+    # Learnt near what was fed: 6 dB under the voice the stand-in plays,
+    # which its copy reads up to 2 dB louder (about -13 for -15, quiet_side);
+    # and under it, as their copy's level is its loudest of the last 150 ms.
+    assert -11 <= coupling <= -3, f"their voice learnt {coupling} dB against their copy, fed {-LEAK_UNDER_DB}:\n{report}"
+    assert r >= 0.5, f"their voice in your microphone not taken for theirs (r {r}):\n{report}"
+    # Their side brought down to meet yours, raised to -25 dBFS
+    # (quiet_side's), and their voice in your microphone by that, the
+    # coupling and 14 dB: no more, no less, 30 at most.
+    assert abs(cut_db - min(18, loud + 25)) <= 1.5, f"their side at {loud} dB brought down by {cut_db} dB:\n{report}"
+    assert abs(most - min(30, coupling + cut_db + 14)) <= 2.5, \
+        f"brought down by up to {most} dB, learnt {coupling}, their cut {cut_db}:\n{report}"
+    # Your voice, 13 dB or more under theirs in your microphone, is never
+    # heard over it: brought down with it (the stated cost).
+    assert heard < 1, f"you heard over them for {heard} s, your voice under theirs:\n{report}"
+    # The volume's steps seen, each learnt again: said once, the second as a
+    # repeat of the first (CallReport.note).
+    assert re.search(r"the call's volume moved: how loud their voice comes back learnt again", report), \
+        f"the call's volume moved twice, unsaid:\n{report}"
+    # In the file, read from the recording's own levels: the second
+    # stretch, their voice throughout.
+    levels = mixer_levels(report)
+    assert len(levels) == 2 and None not in levels[1], f"no levels of the second stretch on the mixer:\n{report}"
+    left, right = levels[1]
+    assert left <= right - 3, f"your side at {left} dB in the file, theirs at {right}, with their voice in it:\n{report}"
+
+    talk_recorded, talk_report = call(TALK_THROUGH_DBFS, False, ((0, 20, ()),))
+    # Your voice through all of theirs, none of theirs in the microphone:
+    # learnt as what your microphone hears while they talk, never shown to
+    # follow their copy, and nothing brought down.
+    line = re.search(r"Their voice in your microphone: not brought down", talk_report)
+    r_talk = re.search(r"rising and falling with it at r (-?[\d.]+)", talk_report)
+    assert line, f"your voice through theirs brought down:\n{talk_report}"
+    assert r_talk and float(r_talk.group(1)) < 0.5, f"your voice taken for theirs:\n{talk_report}"
+    talk_levels = mixer_levels(talk_report)
+    assert len(talk_levels) == 1 and talk_levels[0][0] is not None, f"no level of your side on the mixer:\n{talk_report}"
+    # Your bursts with their fades and gaps: about 2.5 dB under the fed level.
+    assert talk_levels[0][0] >= TALK_THROUGH_DBFS - 5, \
+        f"your side at {talk_levels[0][0]} dB in the file, fed at {TALK_THROUGH_DBFS}:\n{talk_report}"
+    return (f"{recorded}; their voice fed {LEAK_UNDER_DB} dB under, learnt {coupling} dB under their copy, r {r}, "
+            f"brought down by up to {most} dB with their side cut {cut_db} dB; in the file yours {left} dB, theirs "
+            f"{right} dB. {talk_recorded}: your voice through theirs, r {float(r_talk.group(1))}, not brought down, "
+            f"{talk_levels[0][0]} dB in the file")
+
+
+# ear_echo: their voice back in the recorder's microphone 14 dB under
+# their copy, as at the Honor's earpiece (WhatsApp, 2026-12-15: 13 to 14 dB
+# under, 74 ms late), and how far after the stand-in plays it the first call
+# has MicFeedProbe play it: where 150 ms landed 51 ms after their copy on one
+# boot of the Android 16 AVD and 200 ms before it on another, 250 ms puts it
+# mid-range, 20 to 250 ms after or 200 ms before (2026-12-15).
+EAR_ECHO_DB = 14
+EAR_ECHO_MS = 250
+# Where the second call's echo is aimed, from the first's: their side 150 ms
+# later where the first lined up yours or nothing, yours 70 ms where it lined
+# up theirs. The emulator's paths moved 78 ms later between two calls of one
+# boot (Android 16, 2026-12-15): aimed so, a move of -100 to +130 ms still
+# lands in the range, or within 20 ms of their copy, where nothing moves.
+EAR_ECHO_THEIRS_MS = 150
+EAR_ECHO_YOURS_MS = 70
+
+
+def ear_echo():
+    """The other side's voice coming back into the recorder's microphone
+    late, as at the Honor's earpiece, lined up with their side (EchoLineUp,
+    1.18.2), in two phone calls the stand-in moves to the mixer, as
+    speaker_leak's. The stand-in plays a talker - syllables at pitches of
+    their own, pauses between: a loop of one sound has no one lag to find -
+    and MicFeedProbe plays the same talker into the microphone 14 dB under
+    it, a set time after the stand-in plays it, by the start the stand-in
+    leaves in the flag. Each call: 30 s of their talk.
+
+    Where that lands against their copy in the file is the emulator's: with
+    the same 150 ms asked it came 51 ms after their copy on one boot of the
+    Android 16 AVD and 200 ms before it on another, their copy waiting all
+    200 ms the recorder lets it (2026-12-15; the feed then made its talker
+    after it had fixed the echo's place, since made first). So each call is
+    held to what its own echo asks, as Copy a report says it: lined up -
+    their side later where the echo comes after their copy, yours where
+    before - by 20 to 250 ms (200 before), the last search within 2 ms of
+    that, and the move in the recorder's own log (logcat's buffer can lose
+    it in a call's flood of lines); or, where the echo came within 20 ms of
+    their copy, nothing moved, the report's closest copy then standing over
+    its best further one. The second call is aimed at the other side of
+    their copy from where the first landed, by the paths' delay the first
+    showed (their side 150 ms later where the first moved nothing), and one
+    call at least must be lined up. No search may fail. Before Android 14
+    the shell may not copy a call's audio, and no call goes through the
+    mixer."""
+    if int(sh("getprop ro.build.version.sdk").strip()) < 34:
+        return "no copy of a call's audio before Android 14: no call through the mixer for a voice to come back in"
+    voice_path = r"recording: the call's voice path \(audio mode 2"
+    to_mixer = r"recording: the call plays through the mixer now \(audio mode 3\)"
+    back = r"recording: the call is back on the modem's voice path \(audio mode 2\)"
+    talk = 30
+    moved_line = r"voip: (their|your) side [\d.]+ ms later, onto their voice in your microphone"
+
+    def call(echo_ms):
+        """A call, MicFeedProbe playing the stand-in's talker [echo_ms] after
+        it; the recording's name, the report, the moves the recorder logged
+        and the searches it logged failed - read before the report, which
+        clears the log (diag)."""
+        rings, answers, paths = count(r"callwatch: ringing"), count(r"off-hook \("), count(voice_path)
+        mixers, backs = count(to_mixer), count(back)
+        capture_out = "/data/local/tmp/jemrec-capture.out"
+        lines = len(sh(f"cat {capture_out}").splitlines())
+        try:
+            prepare_fake_call()
+            sh(f"rm -f {MIC_FEED_LOG} {MIC_FEED_LEAK_FLAG}")
+            sh("CLASSPATH=/data/local/tmp/voip-probe.jar setsid nohup app_process / "
+               f"com.jemcik.jemrec.probe.MicFeedProbe {QUIET_VOICE_DBFS} 240 echo {EAR_ECHO_DB} {echo_ms}"
+               f" < /dev/null > {MIC_FEED_LOG} 2>&1 &")
+            wait_for(lambda: "fed: ok" in sh(f"cat {MIC_FEED_LOG}"), 15, "the voice fed to the microphone")
+            adb("emu", "gsm", "call", CONTACT)
+            wait_more(r"callwatch: ringing", rings, 15, f"{CONTACT} to ring")
+            time.sleep(2)
+            answer_ring(f"the call from {CONTACT}")
+            wait_more(r"off-hook \(", answers, 15, f"the call from {CONTACT} to be answered")
+            wait_more(voice_path, paths, 10, "the call to start on its voice path")
+            time.sleep(2)
+            fake_call_up(tone=True, speech=True)
+            wait_more(to_mixer, mixers, 10, "the switch to the mixer")
+            wait_for(lambda: "fed: echo on" in sh(f"cat {MIC_FEED_LOG}"), 5, "the feed to play their talker")
+            wait_for(lambda: f"fakecall: sound {talk} s" in sh(f"cat {FAKE_CALL_LOG}"), talk + 15,
+                     f"{talk} s of the stand-in's talker")
+            fake_call_down()
+            sh(f"rm -f {MIC_FEED_LEAK_FLAG}")
+            wait_more(back, backs, 10, "the switch back to the call capture")
+            time.sleep(2)
+            adb("emu", "gsm", "cancel", CONTACT)
+            recorded = exact("_in_TestKept")
+            said = "\n".join(sh(f"cat {capture_out}").splitlines()[lines:])
+            moves, fails = len(re.findall(moved_line, said)), len(re.findall(r"the echo search failed", said))
+            fed = re.search(r"fed: echo on.*", sh(f"cat {MIC_FEED_LOG}"))
+        except Exception as e:
+            raise RuntimeError(f"{e}\n{what_happened()}\n"
+                               f"the stand-in: {sh(f'cat {FAKE_CALL_LOG}')[-600:]}\n"
+                               f"the feed: {sh(f'cat {MIC_FEED_LOG}')[-600:]}") from e
+        finally:
+            quietly(fake_call_down)
+            quietly(sh, f"rm -f {MIC_FEED_LEAK_FLAG}")
+            quietly(sh, "pkill -f '[M]icFeedProbe'")
+            quietly(adb, "emu", "gsm", "cancel", CONTACT)
+            try:
+                wait_for(phone_idle, 10, "")
+            except TimeoutError:
+                print("     (the call would not end after ear_echo)")
+        report = diag("callreport") + f"\n(the feed: {fed.group(0) if fed else 'no echo on line'})"
+        return recorded, report, moves, fails
+
+    def held(report, moves, fails, first_call):
+        """The call held to what its echo asked, by the report: (the lag
+        lined up or settled on in ms, + their side later, - yours; whether
+        it moved), or None where nothing was found where it can be. Lined
+        up: the last search within 2 ms of it, in the range, found in 4
+        searches or more, the move in the recorder's log. Settled on with
+        the move still waiting for a quiet moment at the call's end - your
+        side waits on the feed's own voice, which never pauses, 10 s - the
+        same but the move. Nothing: the closest copy within 20 ms of their
+        side over the best further one, or that best within 25 ms (on the
+        floor's edge searches come and go); in the second call also a best
+        under 8 times the rest - nothing standing out, the echo landed
+        beyond the range, as the paths' move between calls can put it. Each
+        part as the report writes it whole (LogLinesTest)."""
+        assert not fails and "the search failed" not in report, f"a search failed:\n{report}"
+        assert not re.search(r"(?:, going to )(?:none)", report) and "dropped by a change" not in report \
+            and "nothing now, the two as captured" not in report, \
+            f"the line-up undone with no change of route:\n{report}"
+        found = re.search(r"found in (\d+) of (\d+) searches(?:, the last at )(-?[\d.]+) ms", report)
+        line = re.search(r"Lined up: (their|your) side ([\d.]+) ms later, onto their voice in your microphone", report)
+        waiting = (re.search(r"(their|your)(?: side to go )([\d.]+)(?: ms later)(?:, waiting for a quiet moment)", report)
+                   or re.search(r"(?:, going to )(their|your)(?: side )([\d.]+)(?: ms later)"
+                                r"(?:, waiting for a quiet moment)", report))
+        # Applied and going elsewhere: moved once already, and moving again.
+        going = re.search(r"Lined up: (their|your) side ([\d.]+) ms later(?: \(upside down\))?(?:, going to )", report)
+        if line or waiting:
+            got = waiting or line
+            lag = float(got.group(2)) * (1 if got.group(1) == "their" else -1)
+            assert found, f"the report says nothing of the searches:\n{report}"
+            last = float(found.group(3))
+            assert abs(last - lag) <= 2, f"lined up by {lag} ms, the last search at {last}:\n{report}"
+            assert 20 <= abs(lag) <= (250 if lag > 0 else 200), f"lined up by {lag} ms:\n{report}"
+            assert int(found.group(1)) >= 4, f"found in {found.group(1)} searches:\n{report}"
+            moved = bool(line or going)
+            if moved:
+                assert moves >= 1, f"the recorder logged no move:\n{report}"
+            return lag, moved
+        nothing = re.search(r"Lined up: (?:nothing, their voice )(?:not )?(?:found in your microphone 20 ms or more"
+                            r" from their side)", report)
+        seen = re.search(r"the last search's best (-?[\d.]+) ms off at (-?[\d.]+), ([\d.]+) times the rest,"
+                         r"(?: the closest copy )(-?[\d.]+) ms off at ([\d.]+)", report)
+        assert nothing and seen, f"the report says nothing of the line-up:\n{report}"
+        best, peak, over, closest, near = (float(seen.group(1)), abs(float(seen.group(2))), float(seen.group(3)),
+                                           float(seen.group(4)), float(seen.group(5)))
+        assert near > peak or abs(best) < 25 or (not first_call and over < 8), \
+            (f"their voice not found: the last search's best {best} ms off at {peak}, {over} times the rest, the "
+             f"closest copy {closest} ms off at {near}:\n{report}")
+        return None
+
+    recorded, report, moves, fails = call(EAR_ECHO_MS)
+    first = held(report, moves, fails, True)
+    # The other side of their copy from the first, or after it where the
+    # first found nothing: the paths took EAR_ECHO_MS - first off it.
+    lag1 = first[0] if first else 0
+    aim = EAR_ECHO_THEIRS_MS if lag1 <= 0 else -EAR_ECHO_YOURS_MS
+    second_ms = round(EAR_ECHO_MS - lag1 + aim)
+    second_recorded, second_report, second_moves, second_fails = call(second_ms)
+    second = held(second_report, second_moves, second_fails, False)
+    assert (first and first[1]) or (second and second[1]), \
+        f"neither call lined up, a move made:\n{report}\n{second_report}"
+
+    def said(held_as):
+        if held_as is None:
+            return "nothing lined up, none found where it can be"
+        lag, moved = held_as
+        return f"{'their' if lag > 0 else 'your'} side {abs(lag)} ms later{'' if moved else ', the move waiting'}"
+
+    return (f"{recorded}: their talker played {EAR_ECHO_MS} ms after it, {said(first)}; "
+            f"{second_recorded}: played {second_ms} ms after it, {said(second)}")
+
+
+# loud_enough: how long the call stays on the mixer before the report is
+# read - the raise waits for 3 s of it and rises at 6 dB a second.
+LOUD_ENOUGH_MIXER_S = 24
+
+
+def loud_enough():
+    """A recording raised as a whole where it comes quiet (Loudness,
+    1.18.2), as Copy a report measures it going into the file (BS.1770:
+    the meter LoudnessTest holds to the EBU's own signals). A phone call
+    moved to the mixer as quiet_side's: your side fed at -40 dBFS and
+    raised to -25 by MicLevel, the stand-in's talker from 8 s brought down
+    to meet it - a call quieter than -18 LUFS. A talker, with its pauses,
+    not a tone: a tone held through your pauses is the quietest the call
+    gets, which the raise takes for its noise, as WebRTC's AGC2 would, and
+    does not raise. After 24 s there, measured anew from the move, the
+    report must say its last stretch at -18 within 2 LU.
+    Then back on the call capture - on the emulators one signal at about -8
+    dBFS in both channels, which the call capture's levelling leaves alone
+    (CallSides) - the raise must come down: +0.0 dB at the end. Before
+    Android 14 the shell may not copy a call's audio, and no call goes
+    through the mixer."""
+    if int(sh("getprop ro.build.version.sdk").strip()) < 34:
+        return "no copy of a call's audio before Android 14: no call through the mixer to raise"
+    voice_path = r"recording: the call's voice path \(audio mode 2"
+    to_mixer = r"recording: the call plays through the mixer now \(audio mode 3\)"
+    back = r"recording: the call is back on the modem's voice path \(audio mode 2\)"
+    rings, answers, paths = count(r"callwatch: ringing"), count(r"off-hook \("), count(voice_path)
+    try:
+        prepare_fake_call()
+        sh(f"rm -f {MIC_FEED_LOG}")
+        # Fed for longer than the waits below can take at their caps.
+        sh("CLASSPATH=/data/local/tmp/voip-probe.jar setsid nohup app_process / "
+           f"com.jemcik.jemrec.probe.MicFeedProbe {QUIET_VOICE_DBFS} 150 < /dev/null > {MIC_FEED_LOG} 2>&1 &")
+        wait_for(lambda: "fed: ok" in sh(f"cat {MIC_FEED_LOG}"), 15, "the voice fed to the microphone")
+        adb("emu", "gsm", "call", CONTACT)
+        wait_more(r"callwatch: ringing", rings, 15, f"{CONTACT} to ring")
+        time.sleep(2)
+        answer_ring(f"the call from {CONTACT}")
+        wait_more(r"off-hook \(", answers, 15, f"the call from {CONTACT} to be answered")
+        wait_more(voice_path, paths, 10, "the call to start on its voice path")
+        time.sleep(2)
+        mixers, backs = count(to_mixer), count(back)
+        fake_call_up(tone=True, tone_after=8, speech=True)
+        wait_more(to_mixer, mixers, 10, "the switch to the mixer")
+        time.sleep(LOUD_ENOUGH_MIXER_S)
+        during = diag("callreport")
+        fake_call_down()
+        wait_more(back, backs, 10, "the switch back to the call capture")
+        # The call capture's first blocks measured, the raise down from them.
+        time.sleep(3)
+        adb("emu", "gsm", "cancel", CONTACT)
+        recorded = exact("_in_TestKept")
+    except Exception as e:
+        raise RuntimeError(f"{e}\n{what_happened()}\nthe feed: {sh(f'cat {MIC_FEED_LOG}')[-600:]}") from e
+    finally:
+        # Its own adb shell: a pkill on one line with the launch would match it.
+        quietly(sh, "pkill -f '[M]icFeedProbe'")
+        quietly(fake_call_down)
+        # The talker's flag, which a stand-in stopped by pkill leaves.
+        quietly(sh, f"rm -f {MIC_FEED_LEAK_FLAG}")
+        adb("emu", "gsm", "cancel", CONTACT)
+        try:
+            wait_for(phone_idle, 10, "")
+        except TimeoutError:
+            print("     (the call would not end after loud_enough)")
+    report = diag("callreport")
+    # Each part as the report writes it whole (LogLinesTest).
+    raised = re.search(r"Made louder: by up to \+([\d.]+) dB as a whole, \+([\d.]+) dB at the end", during)
+    lately = re.search(r"the last (\d+) s at (-[\d.]+) LUFS", during)
+    assert raised and lately, f"nothing said of the raise on the mixer:\n{during}"
+    most, now = float(raised.group(1)), float(raised.group(2))
+    seconds, level = int(lately.group(1)), float(lately.group(2))
+    assert now >= 3, f"raised by +{now} dB after {LOUD_ENOUGH_MIXER_S} s on the mixer:\n{during}"
+    # Measured from the move: the window holds the mixer's stretch alone -
+    # about 24 s, the report read a moment later; from before the move it
+    # holds the full 30.
+    assert seconds <= LOUD_ENOUGH_MIXER_S + 4, f"its last {seconds} s measured, from before the move:\n{during}"
+    assert abs(level + 18) <= 2, f"its last {seconds} s at {level} LUFS, not -18:\n{during}"
+    ended = re.search(r"Made louder: by up to \+([\d.]+) dB as a whole, \+([\d.]+) dB at the end", report)
+    assert ended, f"nothing said of the raise at the end:\n{report}"
+    assert float(ended.group(2)) == 0, \
+        f"still raised by +{ended.group(2)} dB on the call capture's -8 dBFS:\n{report}"
+    held = re.search(r"peaks held under -2 dBTP in ([\d.]+)% of it", report)
+    return (f"{recorded}; on the mixer raised by up to +{most} dB, +{now} after {LOUD_ENOUGH_MIXER_S} s, "
+            f"its last {seconds} s at {level} LUFS; back on the call capture, +0.0 dB at the end"
+            + (f"; peaks held in {held.group(1)}% of it" if held else ""))
 
 
 def app_call_in_front():
@@ -5184,6 +5810,341 @@ def debugging_off():
             "on for the start and off after")
 
 
+def _concluded():
+    """What the app concludes of the switches setup decides by (the diag
+    'settings' op): {"usb": ..., "devOptions": ..., "word": ...}."""
+    said = diag("settings").split("app concludes:", 1)[1]
+    return dict(re.findall(r"\b(usb|devOptions|word)=(\w+)", said))
+
+
+def developer_options_read():
+    """#208: Developer options as setup reads them where a phone keeps them
+    from apps - a OnePlus 9R on Android 14 stayed on the Developer options
+    card while its user says they were on, cause not known. The debug hide
+    (hidesettings) has JemRec read USB debugging and Developer options as 0,
+    as such a phone does. Without the user's word, Developer options read
+    off before Android 17 and cannot be told from 17; with it ("They are on
+    already", on any Android version) they are on, and USB debugging cannot
+    be told. With the hide off the readings are exact again (that the word
+    stops counting once Developer options read anything but 0 is
+    GlobalSettingsReadTest's: here both read 1, on either way), and 2, which
+    Settings never writes, is on as Settings reads it (`!= 0`). Wireless
+    debugging off for it, which would count them on by itself."""
+    api = int(sh("getprop ro.build.version.sdk").strip())
+    wireless_before = global_setting("adb_wifi_enabled")
+    try:
+        sh("settings put global adb_wifi_enabled 0")
+        diag("hidesettings", "--ez", "on", "true")
+        set_prefs(setup_dev_options_confirmed=None)
+        hidden = "UNKNOWN" if api >= 37 else "OFF"
+        seen = _concluded()
+        assert seen == {"usb": hidden, "devOptions": hidden, "word": "false"}, seen
+        set_prefs(setup_dev_options_confirmed=True)
+        seen = _concluded()
+        assert seen == {"usb": "UNKNOWN", "devOptions": "ON", "word": "true"}, seen
+        # The phone tells the truth after all: the word stops counting.
+        diag("hidesettings", "--ez", "on", "false")
+        seen = _concluded()
+        assert seen == {"usb": "ON", "devOptions": "ON", "word": "true"}, seen
+        set_prefs(setup_dev_options_confirmed=None)
+        sh("settings put global development_settings_enabled 2")
+        seen = _concluded()
+        assert seen["devOptions"] == "ON", seen
+    finally:
+        quietly(diag, "hidesettings", "--ez", "on", "false")
+        quietly(set_prefs, setup_dev_options_confirmed=None)
+        quietly(sh, "settings put global development_settings_enabled 1")
+        if wireless_before == "1":
+            quietly(sh, "settings put global adb_wifi_enabled 1")
+    return (f"hidden: Developer options {hidden} with no word, on with it and USB debugging UNKNOWN; "
+            "exact again with the hide off; a 2 read on")
+
+
+def debugging_off_hidden():
+    """debugging_off on a phone that keeps USB debugging and Developer
+    options from apps (#208's plan): the debug hide on and the word given,
+    so the app reads both UNKNOWN on every Android version - the paths made
+    for Android 17's Pixels, which no AVD takes otherwise with the switches
+    on, as their images tell the truth. Off then waits for the recorder to
+    go, as it cannot read whether its writes landed, and writes them itself;
+    On puts all of it back."""
+    try:
+        diag("hidesettings", "--ez", "on", "true")
+        set_prefs(setup_dev_options_confirmed=True)
+        seen = _concluded()
+        assert seen["usb"] == "UNKNOWN", seen
+        said = debugging_off()
+    finally:
+        quietly(diag, "hidesettings", "--ez", "on", "false")
+        quietly(set_prefs, setup_dev_options_confirmed=None)
+    return said + "; with both hidden from the app and the user's word given"
+
+
+# The user, while adbd is down (off_after_call): there is no adb then, so
+# this runs on the emulator as root, moved first out of adbd's process group
+# - init kills the whole group when adbd stops, and the recorder goes that
+# way - at the root of either hierarchy Android keeps it in (cgroup v2, and
+# v1's /acct before it). It waits up to 300 s for USB debugging to go off,
+# then $1 s later switches it on as Settings does (a write of adb_enabled 1),
+# saying whether JemRec's note of an off still to finish was there then,
+# and reads the switch every second for $2 s. Then on again if it is off, so
+# adb comes back whatever JemRec did. Each line starts with the uptime. Made
+# from tmp/adbd-hidden-usb's reproduction (2026-12-16), whose stand-in lived
+# through adbd's stop on the 17 AVD.
+USER_ON = r"""OUT=/data/local/tmp/jemrec_user_on.txt
+PREFS=/data/data/com.jemcik.jemrec/shared_prefs/jemrec.xml
+now() { cut -d' ' -f1 /proc/uptime; }
+secs() { cut -d. -f1 /proc/uptime; }
+: > $OUT
+echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null
+echo $$ > /acct/cgroup.procs 2>/dev/null
+echo "$(now) groups $(tr '\n' ' ' < /proc/$$/cgroup)" >> $OUT
+end=$(( $(secs) + 300 ))
+until [ "$(settings get global adb_enabled)" = 0 ]; do
+  if [ $(secs) -ge $end ]; then echo "$(now) never off" >> $OUT; break; fi
+  sleep 0.2
+done
+echo "$(now) off" >> $OUT
+sleep $1
+settings put global adb_enabled 1
+echo "$(now) on, note $(grep -c 'name="debug_off_pending" value="true"' $PREFS)" >> $OUT
+end=$(( $(secs) + $2 ))
+while [ $(secs) -lt $end ]; do
+  echo "$(now) usb=$(settings get global adb_enabled)" >> $OUT
+  sleep 1
+done
+if [ "$(settings get global adb_enabled)" != 1 ]; then
+  settings put global adb_enabled 1
+  echo "$(now) on again" >> $OUT
+fi
+echo "$(now) end" >> $OUT
+"""
+USER_ON_PATH = "/data/local/tmp/jemrec_user_on.sh"
+USER_ON_OUT = "/data/local/tmp/jemrec_user_on.txt"
+
+
+def _user_on(after_s, watch_s):
+    """USER_ON started, detached, before the off it waits for - and seen
+    out of every process group init kills: one left in adbd's (uid_N/pid_N,
+    as on the 17 AVD before the move: 0::/system/uid_0/pid_512) would die
+    with adbd, and the check would wait out its time for an adb that never
+    comes back."""
+    with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
+        f.write(USER_ON)
+    adb("push", f.name, USER_ON_PATH, check=True, timeout=SLOW_ADB_S)
+    su(f"rm -f {USER_ON_OUT}")
+    sh(f"su 0 setsid sh {USER_ON_PATH} {after_s} {watch_s} </dev/null >/dev/null 2>&1 &")
+    groups = wait_for(lambda: next((line for line in su(f"cat {USER_ON_OUT} 2>/dev/null").splitlines()
+                                    if " groups " in line), None), 10, "the user's stand-in")
+    assert "uid_" not in groups, f"the user's stand-in is still in a process group adbd's stop ends: {groups}"
+
+
+@contextlib.contextmanager
+def _usb_guarded(what):
+    """USB_GUARD saved for a part of off_after_call that takes adb away, and
+    deleted after. A part that fails with adb gone - not only one whose wait
+    for adb ran out - puts the emulator back from it: a failure between the
+    off and the stand-in's start left adb off and the snapshot deleted
+    (review round 1 of 1.18.4)."""
+    if "OK" not in adb("emu", "avd", "snapshot", "save", USB_GUARD, timeout=SLOW_ADB_S):
+        raise RuntimeError("no snapshot to come back to; not switching debugging off")
+    try:
+        yield
+    except BaseException as e:
+        if not adb_answers():
+            back_from_snapshot(f"{what}: adb gone ({type(e).__name__}: {e})")
+        raise
+    finally:
+        adb("emu", "avd", "snapshot", "delete", USB_GUARD, timeout=SLOW_ADB_S)
+
+
+def _off_during_call(what, log_before):
+    """The stranger's call answered, and JemRec turned off with all
+    debugging during it: the recorder says OFF AFTER CALL and waits. The
+    call is seen up first: after the 16 and 17 images' radio race (FAULTS)
+    Android may hold it ended, and the recorder, with no call to wait out,
+    would go at once, adb with it, before any stand-in is there."""
+    rings, answers = count(r"callwatch: ringing"), count(r"off-hook \(")
+    adb("emu", "gsm", "call", STRANGER_IN)
+    wait_more(r"callwatch: ringing", rings, 15, f"{STRANGER_IN} to ring")
+    time.sleep(2)
+    answer_ring(f"the {what} call")
+    wait_more(r"off-hook \(", answers, 15, f"the {what} call to be answered")
+    time.sleep(4)
+    if "mCallState=2" not in sh("dumpsys telephony.registry | grep -m1 mCallState="):
+        raise RuntimeError(f"the {what} call ended by itself before the off")
+    diag("switch", "--ez", "on", "false")
+    wait_for(lambda: "the recorder says" in revive_since(log_before), 20, "the recorder's answer to the off")
+    said = revive_since(log_before)
+    assert "debugging off: the recorder says OFF AFTER CALL" in said, said
+
+
+def _user_on_done():
+    """USER_ON's lines once it has ended and adb is back; [] until then."""
+    if not adb_answers(timeout=5):
+        return []
+    lines = su(f"cat {USER_ON_OUT} 2>/dev/null").splitlines()
+    return lines if lines and lines[-1].endswith(" end") else []
+
+
+def _off_pending():
+    """JemRec's note of an off the recorder has still to finish."""
+    return 'name="debug_off_pending" value="true"' in su(f"cat {APP_DIR}/shared_prefs/jemrec.xml")
+
+
+def _users_on_stays(lines, what):
+    """From USER_ON's [lines]: the off came, the note was gone by the user's
+    on - the first look after the off had seen it done - and USB debugging
+    stayed on every second after."""
+    said = "\n".join(lines)
+    assert any(l.endswith(" off") for l in lines) and "never off" not in said, f"{what}: the off never came\n{said}"
+    on = next((l for l in lines if " on, note " in l), None)
+    assert on, f"{what}: the user's on never came\n{said}"
+    assert on.endswith(" note 0"), f"{what}: the note of the off was still there at the user's on\n{said}"
+    after = [l for l in lines[lines.index(on):] if " usb=" in l]
+    watched = float(after[-1].split()[0]) - float(on.split()[0]) if after else 0
+    assert watched >= 15, f"{what}: USB debugging read for {watched:.1f} s after the user's on\n{said}"
+    off = [l for l in after if not l.endswith("usb=1")]
+    assert not off, f"{what}: JemRec switched the user's USB debugging off again\n{said}"
+
+
+def _off_after_call_once(api, hidden):
+    """One off during a call (off_after_call), plain or [hidden]."""
+    what = "hidden" if hidden else "plain"
+    set_prefs(off_mode="ALL_DEBUGGING_OFF")
+    sh("settings put global development_settings_enabled 1")
+    sh("settings put global adb_wifi_enabled 0")
+    if hidden:
+        diag("hidesettings", "--ez", "on", "true")
+        set_prefs(setup_dev_options_confirmed=True)
+    start_recorder()
+    before = daemon_pid()
+    log_before = revive_log()
+    with _usb_guarded(what):
+        _off_during_call(what, log_before)
+        assert _off_pending(), f"{what}: no note of the off the recorder is to finish"
+        assert global_setting("adb_enabled") == "1", f"{what}: USB debugging off during the call"
+        _user_on(after_s=20, watch_s=30)
+        adb("emu", "gsm", "cancel", STRANGER_IN)
+        time.sleep(10)
+        lines = wait_for(_user_on_done, 150, f"{what}: adb back after the user's on", step=3)
+    _users_on_stays(lines, what)
+    log_text = revive_since(log_before)
+    assert daemon_pid() != before, f"{what}: the recorder never went"
+    # Its own log, not yet moved to .1: no recorder has started since
+    # (DaemonLauncher moves it at a start).
+    assert "debugging off: Wireless debugging, then USB debugging" in sh("cat /data/local/tmp/jemrec-capture.out"), \
+        f"{what}: the recorder never switched them off"
+    assert "finished what the recorder left undone" not in log_text, log_text
+    assert not _off_pending(), f"{what}: the note of the off is still there"
+    # Read unknown - hidden, or a 0 on Android 17 - the first look took the
+    # off as done, or found the recorder still up and waited it out (the
+    # plan's row 19); read off, the note went with no line.
+    unread = hidden or api >= 37
+    done_unread = "the off is taken as done" in log_text or "USB debugging cannot be read; the app wrote" in log_text
+    assert done_unread == unread, log_text
+    return f"{what}: the user's USB debugging stayed on, the note gone" + (" (read unknown)" if unread else "")
+
+
+def _recorder_lost_in_call(hidden):
+    """The recorder killed while it waits out the call - a crash, or on the
+    Honor a computer's cable - then the call ended and a look
+    (CaptureDaemon.revive, which stands down; a look of the app's own may
+    come first, and finish it while the call is still up, as it always
+    has). Where USB debugging reads on, the app finishes the off itself,
+    and the user's on after that stays. Where it cannot be read ([hidden]),
+    the note goes and debugging stays on: 1.18.4's one cost, that off left
+    undone (its plan, row 8)."""
+    what = "hidden, recorder lost" if hidden else "recorder lost"
+    set_prefs(off_mode="ALL_DEBUGGING_OFF")
+    sh("settings put global development_settings_enabled 1")
+    sh("settings put global adb_wifi_enabled 0")
+    if hidden:
+        diag("hidesettings", "--ez", "on", "true")
+        set_prefs(setup_dev_options_confirmed=True)
+    start_recorder()
+    log_before = revive_log()
+    with _usb_guarded(what):
+        _off_during_call(what, log_before)
+        if not hidden:
+            # Before the kill: once the recorder is gone, a look of the app's
+            # may switch debugging off, and adb with it, at any moment.
+            _user_on(after_s=10, watch_s=20)
+        su(f"kill -9 {daemon_pid()}")
+        if hidden:
+            wait_for(lambda: not daemon_pid(), 10, "the recorder to be gone")
+        adb("emu", "gsm", "cancel", STRANGER_IN)
+        if hidden:
+            wait_for(phone_idle, 10, "the phone to be idle")
+            diag("check", wait=120)
+            log_text = revive_since(log_before)
+            assert "the off is taken as done" in log_text, log_text
+            assert not _off_pending(), f"{what}: the note of the off is still there"
+            assert [global_setting("adb_enabled"), global_setting("adb_wifi_enabled")] == ["1", "0"], \
+                f"{what}: debugging was switched"
+            return f"{what}: the note gone, debugging left on (the one cost)"
+        diag_cut_off("check")
+        time.sleep(5)
+        lines = wait_for(_user_on_done, 120, f"{what}: adb back after the user's on", step=3)
+    _users_on_stays(lines, what)
+    log_text = revive_since(log_before)
+    assert "debugging off: finished what the recorder left undone" in log_text, log_text
+    assert not _off_pending(), f"{what}: the note of the off is still there"
+    return f"{what}: the app finished the off, and the user's on after it stayed"
+
+
+def off_after_call():
+    """Turn all debugging off during a call (1.18.4, tmp/adbd-hidden-usb/
+    PLAN.md): the recorder says OFF AFTER CALL and waits; once the call ends
+    it switches Wireless and USB debugging off, and goes with adbd. The
+    user then switches USB debugging on themselves (USER_ON, as root, since
+    there is no adb): it stays on. Up to 1.18.3, where the app read that 0
+    as unknown - Android 17, or a phone that hides the switches - its note
+    of the off outlived the off, and on 17 the user's on, read as on, was
+    taken for the off left undone and switched off again 3 s later
+    (reproduced on the 17 AVD, 2026-12-16). Plain, and with the debug hide
+    and the user's word, as debugging_off_hidden. Then the recorder killed
+    while it waits: the app finishes the off where USB debugging reads on,
+    and leaves it where it cannot be read. A failed part leaves JemRec on,
+    the hide off and the call ended; one that failed with adb gone, the
+    emulator put back from the snapshot first (_usb_guarded)."""
+    api = int(sh("getprop ro.build.version.sdk").strip())
+    said = []
+    try:
+        for hidden in (False, True):
+            said.append(_off_after_call_once(api, hidden))
+            _back_on_after_off(hidden)
+        for hidden in (False, True):
+            said.append(_recorder_lost_in_call(hidden))
+            _back_on_after_off(hidden)
+    except BaseException:
+        # The stand-in first, then On - which calls off an off still waiting
+        # out a call (OFF CANCELLED) - and only then the call ended: ended
+        # first, the recorder would go, and adb with it (review round 1).
+        quietly(su, "pkill -f '[j]emrec_user_on'")
+        quietly(_back_on_after_off, True)
+        quietly(no_call_left)
+        raise
+    finally:
+        quietly(set_prefs, off_mode=None)
+    return "; ".join(said)
+
+
+def _back_on_after_off(hidden):
+    """JemRec on again - On puts back what the off took and starts the
+    recorder - the hide off and the word taken back, Wireless debugging off
+    as JemRec leaves it between starts."""
+    if hidden:
+        diag("hidesettings", "--ez", "on", "false")
+        set_prefs(setup_dev_options_confirmed=None)
+    diag("switch", "--ez", "on", "true")
+    wait_for(daemon_pid, 90, "the recorder after On")
+    wait_for(recorder_answers, 30, "the recorder answering")
+    assert [global_setting("adb_enabled"), global_setting("development_settings_enabled")] == ["1", "1"], \
+        "On did not put debugging back"
+    set_prefs(off_mode=None)
+
+
 def _quietly(attempt):
     """[attempt]'s answer, or False where it timed out: for a step tried again."""
     try:
@@ -5496,11 +6457,19 @@ def refused_grant():
         lost = diag("finish")
         assert "lost its connection" in lost and "Disable system optimization" not in lost, lost
         connect_app()
+        # And setup's end notes what Developer options read (1.18.3): on,
+        # and the AVD tells the truth, so a word given before it is dropped.
+        # On set here: an emulator's adbd runs whatever they read.
+        sh("settings put global development_settings_enabled 1")
+        set_prefs(setup_dev_options_confirmed=True)
         again = diag("finish")
         assert "finished" in again, again
         assert "setup: grant -> GRANTED" in log(), "the grant not read back as granted"
         assert held(), "Try again finished without the permission granted"
+        seen = _concluded()
+        assert seen["word"] == "false", f"setup's end kept a word the phone disproves: {seen}"
     finally:
+        quietly(set_prefs, setup_dev_options_confirmed=None)
         # Put back whatever happened: without the permission the app cannot
         # switch debugging back on, and start-without-wifi, after this, turns
         # all of it off (an Android 12 AVD stayed locked out that way, see
@@ -5510,7 +6479,7 @@ def refused_grant():
         sh(f"am force-stop {PKG}")
         start_recorder_after()
     return ("refused: told Disable system optimization, not set up; no session: told so; "
-            "Try again: granted, read back")
+            "Try again: granted, read back, and a word Developer options disprove dropped")
 
 
 PAIRING_TIMEOUT = "adb_allowed_connection_time"
@@ -6264,7 +7233,14 @@ def unlocking_start():
 
     def jobs():
         """The ids of JemRec's jobs JobScheduler holds: WorkManager gives a
-        work the one it had when it puts it back."""
+        work the one it had when it puts it back, as at the unlock. A
+        periodic work that runs gets a new one: after a run WorkManager
+        cancels it in every scheduler, which drops its id while JobScheduler
+        still lists it, and schedules it again (Schedulers.
+        registerRescheduling, SystemJobScheduler.cancel, 2.12). The
+        heartbeat, due while the unlock was held, ran at it on the 12 and 16
+        AVDs both, and was back under a new id (2026-12-16): so the jobs
+        due within the check are run before it."""
         return set(re.findall(r"JOB \S+/(\d+): .*com\.jemcik\.jemrec/androidx\.work\.impl\.background\.systemjob",
                               sh(f"dumpsys jobscheduler {PKG}")))
 
@@ -6290,6 +7266,12 @@ def unlocking_start():
     # An open arms the heartbeat and the USB debugging watch.
     sh(f"am start -W -n {PKG}/.MainActivity")
     sh("input keyevent KEYCODE_HOME")
+    # From the read to the jobs back: about 40 s as it passes, and 100 with
+    # the last wait run out (the 16 AVD, 2026-12-16). A check its other
+    # waits stretch past 180 s, near their caps, can still meet the
+    # heartbeat: 180 s, not the caps' 430, as each second of the window may
+    # be waited out before the check.
+    run_jobs_due(180)
     before = wait_for(settled, 60, "JemRec's jobs in JobScheduler, and no one-time run among them")
     crashes = app_crashes()
 
@@ -9996,13 +10978,13 @@ def self_test():
 CHECKS = [ringing, ringing_gap, unanswered, incoming, after_call_status, rules, succession, caller_id, number_names, self_test,
           answering, greeting_hangup, greeting_hangup_by_user, call_back, message_recorder_lost, answer_rules,
           answer_during_voip, mute_after_app_call,
-          answer_after_emergency, answer_takeover_ask_first, test_call_wifi, greeting_moves, app_call, mode_switch, app_call_in_front,
-          app_call_ringing, app_call_not_listed,
+          answer_after_emergency, answer_takeover_ask_first, test_call_wifi, greeting_moves, app_call, mode_switch, quiet_side,
+          speaker_leak, ear_echo, loud_enough, app_call_in_front, app_call_ringing, app_call_not_listed,
           messenger_recorder_lost, decoder_pause, quality, mono_capture, settings_drift, side_capture,
           background_playback, both_ears, raise_to_listen, seek_preroll, one_window, search_field, process_death,
           recently_deleted, recently_deleted_folder, looks, reinstall, cable, cable_held_back, usb_debugging, adbd_stopped,
           hide_developer_options,
-          debugging_off, off_just_left, background, update_not_a_kill, allow_this_wifi, framework_restart_reads,
+          debugging_off, debugging_off_hidden, developer_options_read, off_after_call, off_just_left, background, update_not_a_kill, allow_this_wifi, framework_restart_reads,
           framework_restart_message, framework_restart_own_call, unlocking_start,
           wireless_between_starts, mdns_silent, usb_mode,
           usb_default_lock, ask_button,
@@ -10075,18 +11057,20 @@ TAGS = {
              "number_names", "self_test", "quality", "mono_capture", "side_capture", "app_call", "mode_switch",
              "app_call_in_front", "app_call_ringing", "app_call_not_listed", "stopped_early", "early_end", "doze",
              "audio_server_restart", "stall_told", "power_cut", "framework_restart_reads", "framework_restart_message",
-             "framework_restart_own_call", "unlocking_start"),
+             "framework_restart_own_call", "unlocking_start", "quiet_side", "speaker_leak", "ear_echo", "loud_enough"),
     "answer": ("answering", "greeting_hangup", "greeting_hangup_by_user", "call_back", "message_recorder_lost",
                "answer_rules",
                "answer_during_voip", "mute_after_app_call",
                "answer_after_emergency", "answer_takeover_ask_first", "test_call_wifi", "greeting_moves",
                "side_capture", "framework_restart_message", "framework_restart_own_call"),
     "messenger": ("answer_during_voip", "mute_after_app_call", "app_call", "mode_switch", "app_call_in_front", "app_call_ringing",
-                  "app_call_not_listed", "messenger_recorder_lost", "new_messengers"),
+                  "app_call_not_listed", "messenger_recorder_lost", "new_messengers", "quiet_side", "speaker_leak",
+                  "ear_echo", "loud_enough"),
     # audio_server_restart reads a saved call's 800 levels (waveform_levels).
     "play": ("decoder_pause", "background_playback", "both_ears", "raise_to_listen", "seek_preroll",
              "audio_server_restart"),
-    "revive": ("cable", "cable_held_back", "usb_debugging", "adbd_stopped", "hide_developer_options", "debugging_off", "off_just_left",
+    "revive": ("cable", "cable_held_back", "usb_debugging", "adbd_stopped", "hide_developer_options", "debugging_off",
+               "debugging_off_hidden", "off_after_call", "off_just_left",
                "settings_drift",
                "background", "update_not_a_kill", "stopped_early", "doze", "battery_restricted", "wifi_back", "messenger_recorder_lost",
                "message_recorder_lost", "framework_restart_reads", "framework_restart_message",
@@ -10096,7 +11080,7 @@ TAGS = {
                   "start_without_wifi", "port_opened_elsewhere", "port_number_own", "port_other_used",
                   "port_note_stale",
                   "session_proof", "keep_paired", "listener_grant", "refused_grant", "pairing_card", "debugging_off",
-                  "hide_developer_options"),
+                  "hide_developer_options", "debugging_off_hidden", "developer_options_read", "off_after_call"),
     "ask": ("answer_takeover_ask_first", "ask_button", "notifications_off", "usb_default_lock", "battery_restricted"),
     "save": ("caller_id", "number_names", "after_call_status", "audio_server_restart", "opus_valid", "recently_deleted",
              "recently_deleted_folder", "folder_lost", "killed_mid_save", "reinstall", "early_end", "power_cut"),
@@ -10127,13 +11111,15 @@ BREADTH_SDKS = tuple(sdk for sdk in SDKS if sdk not in DEPTH_SDKS)
 # differ are in VERSIONED_UNREAD, with why. In breadth, a platform change
 # runs those of its checks named here, beside the core.
 VERSIONED = {
-    "greeting_moves": (33, 34), "mode_switch": (34,), "app_call_in_front": (34,), "app_call_ringing": (34, 35),
+    "greeting_moves": (33, 34), "mode_switch": (34,), "quiet_side": (34,), "speaker_leak": (34,), "ear_echo": (34,), "loud_enough": (34,),
+    "app_call_in_front": (34,), "app_call_ringing": (34, 35),
     "app_call_not_listed": (35,),
     "messenger_recorder_lost": (34,), "decoder_pause": (34,), "wireless_between_starts": (34,),
     "usb_mode": (34,), "new_messengers": (34,), "notifications_off": (33, 34), "start_without_wifi": (33,),
     "background": (35,), "battery_restricted": (34, 36, 37), "ask_button": (34, 35), "wifi_back": (34, 36),
     "power_cut": (37,), "search_field": (37,), "test_call_wifi": (33,), "greeting_hangup_by_user": (33,),
-    "greeting_hangup": (33,), "call_back": (34, 35),
+    "greeting_hangup": (33,), "call_back": (34, 35), "developer_options_read": (37,),
+    "off_after_call": (37,),
 }
 VERSIONED_UNREAD = {
     # The emulator's caller is heard on 12 only as the line goes down, so a
@@ -10280,6 +11266,12 @@ FILE_TAGS = [
     # answering machine ask whether an app's call is in front (1.13.5).
     (_S + "AppCallPicture.java", ("call", "answer", "messenger")),
     *[(_S + f + ".java", ("messenger", "call")) for f in ("Voip", "PolicyUse", "NotTaken", "Reports")],
+    # The user's side levelled, in the capture through the mixer (1.18), and
+    # their side lined up with its echo there (1.18.2).
+    *[(_S + f + ".java", ("messenger", "call")) for f in ("MicLevel", "EchoLineUp", "LagSearch")],
+    # Every recording raised as a whole (Loudness, 1.18.2): the answering
+    # machine's messages too.
+    *[(_S + f + ".java", ("call", "answer", "messenger")) for f in ("Loudness", "Louder")],
     *[(_S + f + ".java", ("revive",)) for f in ("CableWatch", "KillWatch", "RestartLoop", "RestartPolicy",
                                                  "Restarting", "Wakes", "Shield", "Custodian")],
     *[(_S + f + ".java", ("debugging", "revive")) for f in ("DebuggingOff", "WirelessOff", "PairingTimeout",
@@ -10294,7 +11286,7 @@ FILE_TAGS = [
     (_S + "CallDecisions.java", ("core", "call", "answer", "revive", "debugging")),
     *[(_S + f + ".java", ("call",)) for f in ("AudioScene", "CallCapture", "CallForm", "CallPath",
                                                "CallReport", "CallStates", "CallWatch", "Arrivals",
-                                               "LevelTap",
+                                               "LevelTap", "CallSides",
                                                "MonoCallCapture", "Pcm", "PhoneCapture", "Quality", "RecordingLoss",
                                                "RecordingSession", "StallWatch", "Syncer", "Tracking", "Upsampler")],
     # The recorder's other decisions, by their callers: the call's
@@ -11447,6 +12439,11 @@ class LogKeeper:
     def __init__(self, folder, name):
         self.paths = {key: os.path.join(folder, f"{name}-{key}.txt") for key in self.STREAMS}
         self.window = {key: [] for key in self.STREAMS}
+        # The radio's last answer to a data call's setup (data_call_refused),
+        # across tries and boots: a fresh boot's own first setup, seconds into
+        # it and long before set_up is done, takes the place of the last
+        # boot's.
+        self.data_answer = None
         self.lock = threading.Lock()
         self.stopping = threading.Event()
         self.procs = {}
@@ -11491,13 +12488,22 @@ class LogKeeper:
                     recent.append(entry)
                     last = entry[:18]
                     out.write(entry)
-                    with self.lock:
-                        self.window[key].append(entry.rstrip("\n"))
+                    self._take(key, entry.rstrip("\n"))
                 proc.wait()
                 proc.stdout.close()
                 out.flush()
                 if not self.stopping.is_set():
                     time.sleep(1)
+
+    def _take(self, key, entry):
+        """A line of stream [key], into the try's window; the radio's answer
+        to a data call's setup kept as its last (data_answer)."""
+        with self.lock:
+            self.window[key].append(entry)
+            if key == "radio" and "< SETUP_DATA_CALL" in entry:
+                m = RIL_LINE.match(entry)
+                if m and m.group(3) == "<" and m.group(4) == "SETUP_DATA_CALL":
+                    self.data_answer = entry
 
     def _watch(self):
         """Each stream silent for SILENT_S ended, for its _follow to join it
@@ -11624,6 +12630,20 @@ FAULTS = {
     # AOSP system/logging liblog/logd_writer.cpp); the run's kept stream has
     # none of it either. One of some 45,000 of the app's lines that run.
     "save_line_lost": "logcat lost the app's line saying it wrote a recording it saved",
+    # The 12 image's radio after the framework's restarts (the checks' `stop`
+    # and `start`): the phone process ends with the framework without ending
+    # its data call - no DEACTIVATE_DATA_CALL in the run's radio log - and
+    # each setup after a restart got a new cid: 1 at the boot, 2 and 3 after
+    # the first two restarts; at the third the radio refused it
+    # (GENERIC_FAILURE), and every setup after it, until a boot. The runs of
+    # 2026-12-15 and 2026-12-16 lost mobile data alike; in the last
+    # (20261216-221728) the other five images answered every setup across
+    # the same restarts. With no mobile data the emulator's console
+    # forwards nothing into the guest, so the door to adbd's port
+    # (follow_port) does not answer - with Android's own data switch off it
+    # did not (probe, 2026-12-16) - and a kick off Wi-Fi waits for a network
+    # it never gets: start_without_wifi and wifi_back failed so in that run.
+    "data_call_refused": "the emulator's radio refused mobile data after the framework's restarts",
 }
 
 # The audio server's crash is the emulator's: with JemRec's recorder stopped
@@ -11846,6 +12866,50 @@ def save_line_lost(lines):
     return None
 
 
+def data_call_refused(lines):
+    """The time of the radio's last answer to a data call's setup among
+    radio [lines] where that answer was a refusal - or None: a setup
+    answered after it, or none at all. The RIL says "< SETUP_DATA_CALL
+    error 2" for one refused, "< SETUP_DATA_CALL DataCallResponse: {...}"
+    for one set up (the Android 12 AVD, 2026-12-16). Read from the keeper's
+    last answer (LogKeeper.data_answer), not the try's window: Telephony's
+    retries were up to 2 min 7 s apart in that boot, and a try between
+    two has none of its own."""
+    refused = None
+    for m in map(RIL_LINE.match, lines):
+        if m and m.group(3) == "<" and m.group(4) == "SETUP_DATA_CALL":
+            refused = m.group(1) if m.group(5).lstrip().startswith("error") else None
+    return refused
+
+
+# What a lost mobile data call explains: adb through the door gone with it
+# (reach and adb_ready over follow_port), and the kick off Wi-Fi waiting for a
+# network (wifi_back) - the two failures of 2026-12-16.
+DATA_NEEDED = re.compile(r"adb to the emulator|the kick to fail off Wi-Fi")
+
+
+def data_needed(error):
+    """Whether [error], or one it was raised from, is a failure a lost
+    mobile data call explains: an adb command that hung on the door - the
+    console's forward, which the mobile data takes with it; a hang on the
+    emulator's own transport it does not explain - or one of DATA_NEEDED's."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        on_door = (isinstance(error, subprocess.TimeoutExpired) and error.cmd and len(error.cmd) > 2
+                   and error.cmd[0] == "adb" and error.cmd[1] == "-s" and error.cmd[2].startswith("127.0.0.1:"))
+        if on_door or DATA_NEEDED.search(str(error)):
+            return True
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def data_connected(registry):
+    """Whether Telephony's registry, as `dumpsys telephony.registry` prints
+    it, has mobile data connected (TelephonyManager.DATA_CONNECTED)."""
+    return re.search(r"mDataConnectionState=2\b", registry) is not None
+
+
 # The numbers the checks ring in from: what a call the modem kept as it was
 # answered is from (ring_in's callers).
 RINGS_IN = (STRANGER_IN, CONTACT)
@@ -11929,6 +12993,17 @@ def emulator_fault(error):
 
 
 def _emulator_fault(error):
+    # The radio's refusal first, before anything asks the phone: a door gone
+    # with the mobile data takes adb with it (start_without_wifi), as reach's
+    # wait or as a hang - read after a hang's wait for adb below, it was
+    # adb_lost, put right on the same boot with no data still. Only for a
+    # failure a lost data call explains (data_needed): a framework_restart
+    # check's own cleanup restarts the framework after a failure of its own,
+    # and is refused just the same (review of the run's fixes, 2026-12-17).
+    if KEEPER and data_needed(error):
+        refused = data_call_refused([KEEPER.data_answer] if KEEPER.data_answer else [])
+        if refused:
+            return "data_call_refused", f"{FAULTS['data_call_refused']} ({refused})"
     if adb_hung(error):
         try:
             wait_for(adb_answers, 15, "", step=3)
@@ -12015,7 +13090,23 @@ def boot_afresh(why):
 
 def repair(fault):
     """The emulator put right after [fault], and the repair checked: True
-    if it is the same boot still, False if it had to be booted afresh."""
+    if it is the same boot still, False if it had to be booted afresh. A
+    repair that fails - a read of the phone that hangs, a wait whose time
+    is up, adb refusing a command, an assert on what it read - is a boot
+    afresh too, as a check's emulator is put right beyond the repairs:
+    raised, it ended the run in a traceback with no summary (_tries calls
+    this from its handler; review of the run's fixes, 2026-12-17). A
+    mistake in the code is still raised."""
+    if fault not in FAULTS:
+        raise ValueError(fault)
+    try:
+        return _repair(fault)
+    except (subprocess.SubprocessError, TimeoutError, RuntimeError, OSError, AssertionError) as e:
+        boot_afresh(f"{fault}: its repair failed ({first_line(e)})")
+        return False
+
+
+def _repair(fault):
     if fault == "radio_race":
         race = radio_race(KEEPER.since()["radio"] + KEEPER.since()["logcat"]) if KEEPER else None
         if not race or race[2] != "answer":
@@ -12050,6 +13141,26 @@ def repair(fault):
         # right but the check's own reading, run again.
         print("     (nothing to put right: the recording was saved)")
         return True
+    if fault == "data_call_refused":
+        # Only a boot gives the radio's contexts back. Airplane mode off and
+        # on, and the modem's data off and on (`gsm data`), brought no data
+        # back on the same AVD after a restart that had left it without any
+        # (probe, 2026-12-16).
+        boot_afresh("the emulator's radio refused mobile data")
+
+        def connected():
+            # A short read: one hung for adb's full minute was the whole wait.
+            try:
+                return data_connected(adb("shell", "dumpsys telephony.registry | grep -m1 mDataConnectionState=",
+                                          timeout=10))
+            except subprocess.TimeoutExpired:
+                return False  # a read that hung: not connected yet, not a second boot (repair)
+        try:
+            wait_for(connected, 60, "", step=2)
+        except TimeoutError:
+            raise BootFailed(f"{home_serial}: no mobile data 60 s after a fresh boot") from None
+        print("     (mobile data connected again)")
+        return False
     if fault == "adb_lost":
         unfollow_port()
         for target in {serial, home_serial}:
@@ -12887,6 +13998,9 @@ def race_put_right(where):
     except BootFailed:
         raise
     except Exception as e:  # noqa: BLE001 - the next loop top looks again
+        # The phone's own failures boot afresh in repair(); what is left here
+        # is anything else, said and not raised: the try is over, and its
+        # verdict stands.
         print(f"     (not put right: {e})")
         return True, False
 

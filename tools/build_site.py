@@ -1678,11 +1678,13 @@ SETUP = [
         "Enter your PIN or pattern if asked.",
     ]),
     ("p", "You should see *You are now a developer*."),
-    ("p", "JemRec moves on by itself once it sees them on. Some phones on "
-          "Android 17, Pixels from the September 2026 update among them, no "
-          "longer tell apps whether Developer options are on, so JemRec cannot "
-          "see it. There the card has a **They are on already** button: tap it "
-          "once they are."),
+    ("p", "JemRec moves on by itself once it sees them on. Some phones do not "
+          "tell apps whether Developer options are on (Pixels on Android 17 "
+          "from the September 2026 update among them), so JemRec cannot see "
+          "it. If yours are on and the card is still there, tap **They are on "
+          "already**. If they turn out to be off, the next step says how to "
+          "turn them on. Not sure? Tap **Copy a report** on the card first, "
+          "and paste it into an issue."),
 
     ("h2", "Step 3 — Turn on both debugging switches"),
     ("p", "**Be on Wi-Fi before you start this.** Wireless debugging only stays "
@@ -1814,6 +1816,21 @@ SETUP = [
           "and through earbuds; at 24 kbps the messenger call sounded mono. A "
           "choice is for calls recorded from then on; recordings already made "
           "keep theirs."),
+
+    ("h2", "How loud recordings are"),
+    ("p", "A call that comes in quiet is made louder as it is recorded, toward "
+          "the loudness recommended for speech (-18 LUFS), by up to 15 dB. It is "
+          "measured over the last half-minute, so a loud hello does not hold the "
+          "rest back, and it is never raised so far that its peaks pass just "
+          "under full scale, also with both sides in both ears; it holds back "
+          "where the noise under it would pass a faint hiss. A call that comes in "
+          "loud enough throughout is left as it is; one loud only in places has its "
+          "quieter stretches raised. **Copy a report** says by how much."),
+    ("p", "In a phone call the phone records with the two sides apart, as the "
+          "Honor does, your voice is raised where it comes quiet and the other "
+          "person brought toward it, as in a messenger call; where both channels "
+          "carry one mix, as on a Pixel by one report, there is nothing to even "
+          "out."),
 
     ("h2", "Choosing when to record"),
     ("p", "**Automatic recording**, in Settings, decides this."),
@@ -1959,7 +1976,20 @@ SETUP = [
     ("p", "An app can refuse to let its calls be recorded, and Android honours "
           "that; JemRec does not try to get round it. Your side comes from the "
           "microphone without the call app's echo cancellation, so on "
-          "speakerphone the other person is heard on your side as well. JemRec "
+          "speakerphone the other person is heard on your side as well. Where "
+          "the phone gives your side quietly, JemRec raises it, by up to 18 dB, "
+          "also where you talk over the other person, wherever your voice can "
+          "be told from theirs. Where the other person is much louder than your "
+          "voice, raised or not, it brings them down toward it, by up to 18 dB, "
+          "never more than 6 dB under the level a quiet voice is raised to. On "
+          "speakerphone, the other person's voice coming back into your "
+          "microphone within about a sixth of a second of their side, as on the "
+          "phones measured, is brought down well under their own side once they "
+          "have talked a few seconds; much later than that it is left about as it "
+          "came. Where it comes back late enough to be heard as an echo, as at "
+          "the earpiece of the phone measured, their side is moved to land on it "
+          "once they have talked for up to about 15 seconds, so they are heard once. "
+          "**Copy a report** says by how much. JemRec "
           "never takes the microphone from the call: if Android ever silences "
           "the app's own, JemRec lets go of its own at once."),
     ("p", "These are not phone calls, so their recordings are in Recordings, "
@@ -2764,7 +2794,8 @@ SETUP = [
         "**Diagnostics** — whether the recorder is running, a self-test that "
         "proves a call would be recorded, a way to start the recorder by "
         "hand, and **Copy a report**: this phone, whether your settings leave "
-        "any calls out, and how its last call was recorded — which way, how loud each side came out, what was playing "
+        "any calls out, and how its last call was recorded — which way, how loud each side came out, how much "
+        "each side was raised or brought down and the whole made louder, where the call was heard, what was playing "
         "— and, if the last call in a messenger you switched on was not "
         "recorded, why, with no numbers or names in it. It is what a bug report "
         "wants.",
@@ -3578,7 +3609,8 @@ FEATURES = [
      "nothing until you tap Record &mdash; in a notification, or on a button over the call&rsquo;s "
      "screen that stays until you answer it or the call ends. About 12&nbsp;MB "
      "an hour, or smaller or larger in Settings "
-     "&rarr; Saving &rarr; Quality. A Quick Settings tile turns recording on "
+     "&rarr; Saving &rarr; Quality; a call that comes in quiet is saved "
+     "louder. A Quick Settings tile turns recording on "
      "and off, and a long press on it opens JemRec.",
      "choosing-when-to-record"),
     ("Start at the answer",
@@ -3700,8 +3732,28 @@ FAQ = [
      "so where the phone keeps the two apart, as the Honor does, and on others "
      "&mdash; a Pixel, by one report &mdash; both channels carry the same mix. "
      "On speakerphone, a messenger call&rsquo;s other person is "
-     "heard on your side too: your side is the plain microphone, without the "
-     "call app&rsquo;s echo cancellation. A phone call that comes out with only "
+     "heard on your side too: your side is the microphone, without the "
+     "call app&rsquo;s echo cancellation. Where the phone gives your side "
+     "quietly, as a POCO F1 did, JemRec raises it, by up to 18 dB, also where "
+     "you talk over the other person, wherever your voice can be told from "
+     "theirs. Where the other person is much louder than your voice, raised or "
+     "not, it brings them down toward it, by up to 18 dB, never more than 6 dB "
+     "under the level a quiet voice is raised to. On speakerphone, the other "
+     "person&rsquo;s voice coming back into your microphone within about a "
+     "sixth of a second of their side, as on the phones measured, is brought "
+     "down well under their own side once they have talked a few seconds; much "
+     "later than that it is left about as it came. Where it comes back late "
+     "enough to be heard as an echo, as at the earpiece of the phone measured, "
+     "their side is moved to land on it once they have talked for up to about 15 seconds, "
+     "so they are heard once. In a phone call the phone records with the two "
+     "sides apart, as the Honor does, your voice is raised and the other person "
+     "brought toward it the same way; where both channels carry one mix, nothing "
+     "can be. And a recording that comes in quiet is made louder, toward the "
+     "loudness recommended for speech (-18 LUFS), by up to 15 dB, never so far "
+     "that its peaks pass just under full scale, also with both sides in both "
+     "ears, and holding back where its noise would pass a faint hiss; one that "
+     "comes in loud enough throughout is left as it is. "
+     "<em>Copy a report</em> says by how much. A phone call that comes out with only "
      "your voice may come out whole with Settings &rarr; Troubleshooting &rarr; "
      "<em>Phone calls in mono</em> switched on: then JemRec asks the phone for "
      "the call in mono, as BCR and ShizuCallRecorder do. On a OnePlus and a "
@@ -4571,7 +4623,11 @@ PRIVACY_DATA = [
      "uninstalling deletes it."),
     ("The last call&rsquo;s report", "the recorder", "until the next call", "every call",
      "How the recorder recorded the last call: which way, how loud each side "
-     "came out, and which apps were playing or capturing sound then. No numbers, "
+     "came out, how much each side was raised or brought down and the whole "
+     "made louder, "
+     "whether it was heard on the "
+     "earpiece, the speaker or a headset, and which apps were playing or "
+     "capturing sound then. No numbers, "
      "no names, no sound. Kept by the recorder until the next call replaces it, "
      "and deleted with it when you uninstall. <em>Copy a report</em> in "
      "Diagnostics puts it on the clipboard, only when you tap it."),

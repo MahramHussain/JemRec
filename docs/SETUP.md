@@ -101,10 +101,12 @@ Skip this if Developer options are already on.
 
 You should see *You are now a developer*.
 
-JemRec moves on by itself once it sees them on. Some phones on Android 17,
-Pixels from the September 2026 update among them, no longer tell apps whether
-Developer options are on, so JemRec cannot see it. There the card has a **They
-are on already** button: tap it once they are.
+JemRec moves on by itself once it sees them on. Some phones do not tell apps
+whether Developer options are on (Pixels on Android 17 from the September 2026
+update among them), so JemRec cannot see it. If yours are on and the card is
+still there, tap **They are on already**. If they turn out to be off, the next
+step says how to turn them on. Not sure? Tap **Copy a report** on the card
+first, and paste it into an issue.
 
 ## Step 3 — Turn on both debugging switches
 
@@ -241,6 +243,22 @@ In a blind test on an Honor, a phone call, a messenger call and a message
 sounded the same at 32 kbps as at 128, through its speakers and through
 earbuds; at 24 kbps the messenger call sounded mono. A choice is for calls
 recorded from then on; recordings already made keep theirs.
+
+## How loud recordings are
+
+A call that comes in quiet is made louder as it is recorded, toward the
+loudness recommended for speech (-18 LUFS), by up to 15 dB. It is measured over
+the last half-minute, so a loud hello does not hold the rest back, and it is
+never raised so far that its peaks pass just under full scale, also with both
+sides in both ears; it holds back where the noise under it would pass a faint
+hiss. A call that comes in loud enough throughout is left as it is; one loud
+only in places has its quieter stretches raised. **Copy a report** says by how
+much.
+
+In a phone call the phone records with the two sides apart, as the Honor does,
+your voice is raised where it comes quiet and the other person brought toward
+it, as in a messenger call; where both channels carry one mix, as on a Pixel by
+one report, there is nothing to even out.
 
 ## Choosing when to record
 
@@ -384,8 +402,20 @@ switches that would record nothing.
 An app can refuse to let its calls be recorded, and Android honours that;
 JemRec does not try to get round it. Your side comes from the microphone
 without the call app's echo cancellation, so on speakerphone the other person
-is heard on your side as well. JemRec never takes the microphone from the call:
-if Android ever silences the app's own, JemRec lets go of its own at once.
+is heard on your side as well. Where the phone gives your side quietly, JemRec
+raises it, by up to 18 dB, also where you talk over the other person, wherever
+your voice can be told from theirs. Where the other person is much louder than
+your voice, raised or not, it brings them down toward it, by up to 18 dB, never
+more than 6 dB under the level a quiet voice is raised to. On speakerphone, the
+other person's voice coming back into your microphone within about a sixth of a
+second of their side, as on the phones measured, is brought down well under
+their own side once they have talked a few seconds; much later than that it is
+left about as it came. Where it comes back late enough to be heard as an echo,
+as at the earpiece of the phone measured, their side is moved to land on it
+once they have talked for up to about 15 seconds, so they are heard once.
+**Copy a report** says by how much. JemRec never takes the microphone from the
+call: if Android ever silences the app's own, JemRec lets go of its own at
+once.
 
 These are not phone calls, so their recordings are in Recordings, marked with
 the app's icon, and not in the Calls tab. Whose calls to record does not apply
@@ -1068,9 +1098,11 @@ everything still works, with the time as each recording's headline.
 - **Diagnostics** — whether the recorder is running, a self-test that proves a
   call would be recorded, a way to start the recorder by hand, and **Copy a
   report**: this phone, whether your settings leave any calls out, and how its
-  last call was recorded — which way, how loud each side came out, what was
-  playing — and, if the last call in a messenger you switched on was not
-  recorded, why, with no numbers or names in it. It is what a bug report wants.
+  last call was recorded — which way, how loud each side came out, how much
+  each side was raised or brought down and the whole made louder, where the
+  call was heard, what was playing — and, if the last call in a messenger you
+  switched on was not recorded, why, with no numbers or names in it. It is what
+  a bug report wants.
 - **Start fresh** — hands back the permissions you allowed (Android 13 and
   later; on 12 Android lets no app do that, and says where to), turns Wireless
   debugging off, forgets the pairing and stops the recorder, so setup runs
