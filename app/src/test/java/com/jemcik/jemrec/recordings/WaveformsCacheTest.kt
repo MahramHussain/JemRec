@@ -105,14 +105,15 @@ class WaveformsCacheTest {
         assertNull(Waveforms.cached(app, "short.ogg"))
     }
 
-    @Test fun aHundredAreRememberedTheOldestReadGoingFirst() {
-        (0..100).forEach { i ->
+    @Test fun scrollingPastAHundredRowsKeepsTheirLevelsButMemoryStaysBounded() {
+        (0..WaveformCache.IN_MEMORY).forEach { i ->
             levelsIn("r$i.ogg")
             Waveforms.cached(app, "r$i.ogg")
         }
         assertNull(Waveforms.peek("r0.ogg"))
         assertTrue(Waveforms.peek("r1.ogg") != null)
         assertTrue(Waveforms.peek("r100.ogg") != null)
+        assertTrue(Waveforms.peek("r${WaveformCache.IN_MEMORY}.ogg") != null)
         Waveforms.prune(app, emptyList())
     }
 

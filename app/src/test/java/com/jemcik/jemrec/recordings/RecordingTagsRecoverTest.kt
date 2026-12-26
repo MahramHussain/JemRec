@@ -91,6 +91,83 @@ class RecordingTagsRecoverTest {
 
     private fun listed() = Recordings.list(app).associateBy { it.name }
 
+    @Test fun editedCallerWinsOverFilenameAndNotificationAfterReinstall() {
+        val name = "20261212_123456_out_botim_Detected Name.ogg"
+        val facts = RecordingTags.Facts(caller = "Original", incoming = false, startedAt = 1234L)
+        save(name, facts)
+        val file = File(folder, name)
+        val before = OggSamples.pages(file.readBytes())
+        val row = listed().getValue(name)
+        assertEquals(CallerEdit.Saved, RecordingCallerOverrides.edit(app, row, "First edit", true))
+        KeepMarks.set(app, listOf(name), true)
+        assertEquals(1, RecordingTags.writeKept(app, listOf(row)))
+        val edited = "Олена = ☎️"
+        assertEquals(CallerEdit.Saved, RecordingCallerOverrides.edit(app, row, " $edited ", true))
+        assertEquals(facts.copy(editedCaller = edited, kept = true), file.inputStream().use { RecordingTags.read(it) })
+        val after = OggSamples.pages(file.readBytes())
+        assertEquals(before.size, after.size)
+        before.indices.filter { it != 1 }.forEach { org.junit.Assert.assertArrayEquals(before[it], after[it]) }
+
+        forgetInstallation()
+        val restored = listed().getValue(name)
+        assertEquals(edited, restored.title)
+        assertTrue(restored.kept)
+        assertEquals(edited, listed().getValue(name).title)
+    }
+
+    @Test fun upgradeCopiesExistingEditsEvenIfTheFileWasAlreadyRead() {
+        val name = "20261212_123456_in_gochat.ogg"
+        save(name, RecordingTags.Facts())
+        Recordings.list(app, withCallers = false)
+        assertTrue(name in RecordingTags.readNames(app))
+        app.openOrCreateDatabase("recording_callers.db", 0, null).use { db ->
+            db.execSQL("CREATE TABLE callers (recording_name TEXT PRIMARY KEY NOT NULL, caller TEXT NOT NULL)")
+            db.execSQL("INSERT INTO callers VALUES (?, ?)", arrayOf(name, "Existing edit"))
+            db.version = 1
+        }
+        assertEquals("Existing edit", listed().getValue(name).title)
+        forgetInstallation()
+        assertEquals("Existing edit", listed().getValue(name).title)
+    }
+
+    private fun forgetInstallation() {
+        assertTrue(app.deleteDatabase("recording_callers.db"))
+        app.getSharedPreferences("jemrec_tags_read", 0).edit().clear().commit()
+        com.jemcik.jemrec.Prefs.of(app).edit().clear().commit()
+    }
+
+    @Test fun editingAnOlderMediaStoreRecordingRequestsAccessToOnlyThatFile() {
+        FakeMediaStore.install()
+        val name = "20261212_123456_in_gochat.ogg"
+        val file = File(app.cacheDir, name).apply { writeBytes(splice(recording(), RecordingTags.Facts())) }
+        FakeMediaStore.rows.add(FakeMediaStore.Row(93, name, notOurs = true, file = file))
+        val row = listed().getValue(name)
+        assertTrue(RecordingCallerOverrides.edit(app, row, "Updated", true) is CallerEdit.NeedsConsent)
+        assertEquals(listOf(row.uri), FakeMediaStore.asked.single().uris)
+        assertEquals("Updated", listed().getValue(name).title)
+        FakeMediaStore.rows[0] = FakeMediaStore.Row(93, name, file = file)
+        assertEquals(CallerEdit.Saved, RecordingCallerOverrides.edit(app, row, "Updated", false))
+        forgetInstallation()
+        assertEquals("Updated", listed().getValue(name).title)
+    }
+
+    @Test fun unsupportedOrOversizedEditsStayLocalAndNeverOverwriteAudioOrNewerEdits() {
+        val name = "20261212_123456_in_gochat.ogg"
+        save(name, RecordingTags.Facts(editedCaller = "Old"))
+        val bare = "20261212_123457_out_botim.ogg"
+        save(bare, null)
+        save(untagged, null)
+        val original = File(folder, name).readBytes()
+        val row = listed().getValue(name)
+        val long = "名".repeat(512)
+        assertEquals(CallerEdit.LocalOnly, RecordingCallerOverrides.edit(app, listed().getValue(bare), "No tags", true))
+        assertEquals(CallerEdit.LocalOnly, RecordingCallerOverrides.edit(app, row, long, true))
+        org.junit.Assert.assertArrayEquals(original, File(folder, name).readBytes())
+        app.getSharedPreferences("jemrec_tags_read", 0).edit().clear().commit()
+        assertEquals(long, listed().getValue(name).title)
+        assertEquals(CallerEdit.Failed, RecordingCallerOverrides.edit(app, listed().getValue(untagged), "No", true))
+    }
+
     @Test fun afterAReinstallEachRecordingIsShownAsItWas() {
         saveAll()
         val list = listed()

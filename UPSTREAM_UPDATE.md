@@ -54,6 +54,17 @@ setup below on this clone. Check the next tag descends from this baseline.
   reopening. Repeat with caller names off and with GoChat off. Automated
   tests use simulated notifications and audio packets.
 
+## Keeping edited caller names across reinstalls
+
+Update in place and let the recording list load before uninstalling. JemRec
+copies existing BOTIM and GoChat edits into writable recordings. The edited
+name travels with the file when shared. After reinstalling, grant access to
+the same recordings so JemRec can read the names back.
+
+For a recording from an older installation, save the name again and approve
+Android’s request to modify that recording if prompted. A local-only warning
+means the file could not store the edit. Bookmark backups contain no names.
+
 ## Changes in the 1.18.4 fork
 
 Update the installed fork in place before uninstalling. With the recording

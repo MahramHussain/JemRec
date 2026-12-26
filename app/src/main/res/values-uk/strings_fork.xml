@@ -13,6 +13,8 @@
     <string name="bookmark_local">Збережено лише в додатку. Перед видаленням налаштуйте резервне копіювання закладок.</string>
     <string name="edit_caller">Змінити ім’я співрозмовника</string>
     <string name="caller_name">Ім’я співрозмовника</string>
+    <string name="caller_metadata">Ім’я буде збережено в записі. Його бачитимуть ті, з ким ви поділитеся файлом.</string>
+    <string name="caller_local">Збережено лише в JemRec. Після видалення додатка ім’я зникне. Спробуйте коротше ім’я або дозвольте змінювати файл.</string>
     <string name="caller_save_failed">Не вдалося зберегти ім’я. Повторіть спробу.</string>
     <string name="caller_save">Зберегти</string>
     <string name="playback_speed">Швидкість відтворення</string>

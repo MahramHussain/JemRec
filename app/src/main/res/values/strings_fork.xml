@@ -13,6 +13,8 @@
     <string name="bookmark_local">Saved in this app only. Set up Bookmark backup in Settings before uninstalling.</string>
     <string name="edit_caller">Edit caller name</string>
     <string name="caller_name">Caller name</string>
+    <string name="caller_metadata">This name will be saved in the recording and included when you share it.</string>
+    <string name="caller_local">Saved only in JemRec. The name will be lost if you uninstall. Try a shorter name or allow changes to the file.</string>
     <string name="caller_save_failed">Couldn\'t save the caller name. Try again.</string>
     <string name="caller_save">Save</string>
     <string name="playback_speed">Playback speed</string>

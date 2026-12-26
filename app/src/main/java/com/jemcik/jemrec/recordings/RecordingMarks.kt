@@ -385,11 +385,20 @@ internal object RecordingMarks {
         sideBySide(unread.size) { read[it] = RecordingTags.read(context, unread[it]) }
         val results = unread.mapIndexed { i, it -> it.name to read[i]!! }
         val found = results.mapNotNull { (name, result) -> result.getOrNull()?.let { name to it } }
+        val edited = unread.mapIndexedNotNull { i, row ->
+            read[i]!!.getOrNull()?.editedCaller?.takeIf { row.canEditCaller }?.let { row.name to it }
+        }.toMap()
         Keep.recover(context, names, found.filter { it.second.kept }.map { it.first })
         val failed = results.count { it.second.isFailure }
         if (found.isNotEmpty() || failed > 0) {
             note(context, found, names)
             Log.i(TAG, "tags: read ${unread.size - failed} recording(s), ${found.size} with JemRec's tags, $failed to try again")
+        }
+        try {
+            RecordingCallerOverrides.recover(context, edited)
+        } catch (e: android.database.sqlite.SQLiteException) {
+            Log.w(TAG, "Could not restore edited callers", e)
+            return // Leave the files unread so the next listing retries.
         }
         val now = (seen intersect names) + results.filter { it.second.isSuccess }.map { it.first } + newest(seen - names) { it }
         if (now != seen) {
@@ -437,7 +446,7 @@ internal object RecordingMarks {
     fun withCallers(context: Context, recordings: List<Recording>): List<Recording> {
         val callers = CallLogLookup.labelsFor(context, recordings)
         val noted = if (recordings.any { it.parsedName?.app != null }) Callers.all(context) else emptyMap()
-        val overrides = if (recordings.any { it.canEditCaller }) RecordingCallerOverrides.read(context) else emptyMap()
+        val overrides = if (recordings.any { it.canEditCaller }) RecordingCallerOverrides.read(context, recordings) else emptyMap()
         val named = recordings.map { recording ->
             val caller = callers[recording.name]
             val fromName = recording.parsedName

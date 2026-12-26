@@ -1,5 +1,10 @@
 package com.jemcik.jemrec.ui
 
+import android.app.Activity
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
@@ -47,6 +52,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -57,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.jemcik.jemrec.R
 import com.jemcik.jemrec.calls.NotificationHealth
 import com.jemcik.jemrec.capture.AudioAccess
+import com.jemcik.jemrec.recordings.CallerEdit
 import com.jemcik.jemrec.recordings.FileNames
 import com.jemcik.jemrec.recordings.Recording
 import com.jemcik.jemrec.recordings.RecordingStore
@@ -64,6 +71,8 @@ import com.jemcik.jemrec.recordings.Trash
 import com.jemcik.jemrec.text.counted
 import com.jemcik.jemrec.text.words
 import com.jemcik.jemrec.ui.theme.JemRecColors
+import com.jemcik.jemrec.ui.theme.LocalLook
+import com.jemcik.jemrec.ui.theme.Look
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -149,6 +158,7 @@ fun HomeScreen(
     val today = dayStamp(now())
     val filtered = remember(state.recordings, narrowing) { filterRecordings(state.recordings, narrowing) }
     val shown = remember(filtered, state.visibleCount) { filtered.take(state.visibleCount) }
+    if (LocalLook.current == Look.MULTITRACK) PrefetchRowWaves(listState, filtered)
     val days = remember(shown, today) { byDay(shown, now()) { it.startedAtMillis } }
     // A day's count is all of its recordings, not the ones the endless
     // scroll has drawn so far: counted from `shown`, Earlier read 15 beside a
@@ -569,6 +579,25 @@ private fun EditRecordingCallerDialog(recording: Recording, vm: MainViewModel, o
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    fun finish(result: CallerEdit) {
+        saving = false
+        if (result == CallerEdit.Failed) {
+            failed = true
+            return
+        }
+        if (result == CallerEdit.LocalOnly) {
+            Toast.makeText(context, words(R.string.caller_local), Toast.LENGTH_LONG).show()
+        }
+        onDismiss()
+        vm.clearSelection()
+        vm.refresh()
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        if (it.resultCode == Activity.RESULT_OK) {
+            scope.launch { finish(vm.editCaller(recording, name, ask = false)) }
+        } else finish(CallerEdit.LocalOnly)
+    }
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(words(R.string.edit_caller)) },
@@ -580,7 +609,7 @@ private fun EditRecordingCallerDialog(recording: Recording, vm: MainViewModel, o
                 singleLine = true,
                 enabled = !saving,
                 isError = failed,
-                supportingText = if (failed) ({ Text(words(R.string.caller_save_failed)) }) else null,
+                supportingText = { Text(words(if (failed) R.string.caller_save_failed else R.string.caller_metadata)) },
             )
         },
         confirmButton = {
@@ -589,8 +618,10 @@ private fun EditRecordingCallerDialog(recording: Recording, vm: MainViewModel, o
                 onClick = {
                     saving = true
                     scope.launch {
-                        if (vm.editCaller(recording, name)) onDismiss() else failed = true
-                        saving = false
+                        val result = vm.editCaller(recording, name, ask = true)
+                        if (result is CallerEdit.NeedsConsent) {
+                            permission.launch(IntentSenderRequest.Builder(result.request).build())
+                        } else finish(result)
                     }
                 },
             ) { Text(words(R.string.caller_save)) }

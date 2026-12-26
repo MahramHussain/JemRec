@@ -83,6 +83,8 @@ internal object RecordingTags {
         /** A part joined mid-call: its call's start, in UTC ms
          *  (Recording.callAt). */
         val callAt: Long? = null,
+        /** An explicit edit takes priority even over a caller in the filename. */
+        val editedCaller: String? = null,
     )
 
     /** Says the fields are JemRec's, and which version of them. */
@@ -91,6 +93,7 @@ internal object RecordingTags {
     private const val MESSAGE = "JEMREC_MESSAGE"
     private const val DIRECTION = "JEMREC_DIRECTION"
     private const val CALLER = "JEMREC_CALLER"
+    private const val EDITED_CALLER = "JEMREC_EDITED_CALLER"
     private const val KEPT = "JEMREC_KEEP"
     private const val START = "JEMREC_START"
     private const val PART = "JEMREC_PART"
@@ -112,6 +115,7 @@ internal object RecordingTags {
         facts.startedAt?.let { add("$START=$it") }
         if (facts.part) add("$PART=1")
         facts.callAt?.let { add("$CALL=$it") }
+        facts.editedCaller?.let { add("$EDITED_CALLER=$it") }
     }
 
     /** What [fields] say; null if they are not JemRec's. Field names are
@@ -132,6 +136,7 @@ internal object RecordingTags {
             startedAt = byName[START]?.toLongOrNull(),
             part = byName[PART] == "1",
             callAt = byName[CALL]?.toLongOrNull(),
+            editedCaller = byName[EDITED_CALLER]?.trim()?.ifEmpty { null },
         )
     }
 
@@ -267,12 +272,18 @@ internal object RecordingTags {
      * the keep mark as [kept], at the same length: where it goes, and its
      * bytes. Null where that cannot be done - not our tags, or no room left.
      */
-    internal fun rewrite(start: InputStream, kept: Boolean): Pair<Int, ByteArray>? {
+    internal fun rewrite(start: InputStream, kept: Boolean): Pair<Int, ByteArray>? =
+        rewrite(start) { withKept(it, kept) }
+
+    private fun rewrite(start: InputStream, change: (List<String>) -> List<String>): Pair<Int, ByteArray>? {
         val (headers, _) = readHeaders(start)
         headers ?: return null
         val tags = parseTags(headers.tags.body()) ?: return null
         facts(tags.fields) ?: return null
-        val packet = tagsPacket(tags.vendor, withKept(tags.fields, kept), tags.size) ?: return null
+        val fields = change(tags.fields)
+        // A long edit must leave room for a later bookmark.
+        if (needed(tags.vendor, withKept(fields, true).map { it.toByteArray() }) > tags.size) return null
+        val packet = tagsPacket(tags.vendor, fields, tags.size) ?: return null
         val page = pageFor(headers.tags, packet)
         // The same packet size gives the same lacing, so the same length;
         // anything else would overwrite the audio after it.
@@ -394,16 +405,32 @@ internal object RecordingTags {
     }
 
     private fun writeKept(context: Context, recording: Recording, kept: Boolean): Boolean {
-        val pfd = recording.location.change(context) ?: return false
-        return pfd.use { rewriteIn(it, kept) }
+        return changeTags(context, recording) { withKept(it, kept) }
     }
 
-    private fun rewriteIn(pfd: ParcelFileDescriptor, kept: Boolean): Boolean {
+    /** Serialize both edits to the same page so neither can undo the other. */
+    fun writeCaller(context: Context, recording: Recording, caller: String): Boolean = synchronized(keeping) {
+        require(recording.canEditCaller && caller.isNotBlank())
+        changeTags(context, recording) { fields ->
+            fields.filterNot { it.substringBefore('=').equals(EDITED_CALLER, ignoreCase = true) } +
+                "$EDITED_CALLER=$caller"
+        }
+    }
+
+    private fun changeTags(context: Context, recording: Recording, change: (List<String>) -> List<String>): Boolean {
+        val pfd = recording.location.change(context) ?: return false
+        return pfd.use { rewriteIn(it, change) }
+    }
+
+    private fun rewriteIn(pfd: ParcelFileDescriptor, change: (List<String>) -> List<String>): Boolean {
         // Positional reads and writes on the one descriptor: neither moves it.
         val reading = FileInputStream(pfd.fileDescriptor).channel
         val writing = FileOutputStream(pfd.fileDescriptor).channel
-        val (offset, page) = rewrite(headStart(reading), kept) ?: return false
-        writing.write(ByteBuffer.wrap(page), offset.toLong())
+        val (offset, page) = rewrite(headStart(reading), change) ?: return false
+        val buffer = ByteBuffer.wrap(page)
+        while (buffer.hasRemaining()) {
+            check(writing.write(buffer, offset.toLong() + buffer.position()) > 0)
+        }
         pfd.fileDescriptor.sync()
         return true
     }

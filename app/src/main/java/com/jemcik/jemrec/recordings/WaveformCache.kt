@@ -59,12 +59,13 @@ internal object WaveformCache {
     /**
      * The levels read or worked out lately, kept in memory: a row scrolled
      * back into view read its file again - a hash, a read, 800 numbers - and
-     * drew its strip a frame late. The last [IN_MEMORY], about 13 KB each.
+     * drew its strip a frame late. Store unboxed floats so several hundred
+     * rows fit in about 1.6 MiB, including levels freshly decoded.
      */
     private val inMemory = object : LinkedHashMap<String, List<Float>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Float>>?) = size > IN_MEMORY
     }
-    private const val IN_MEMORY = 100
+    internal const val IN_MEMORY = 512
 
     fun remembered(name: String): List<Float>? = synchronized(inMemory) { inMemory[name] }
 
@@ -90,7 +91,7 @@ internal object WaveformCache {
      *  ([kept]) - also where the disk took none, full: the rows draw them
      *  from memory. */
     fun keep(context: Context, name: String, levels: List<Float>) {
-        remember(name, levels)
+        remember(name, levels.toFloatArray().asList())
         val cached = cacheFile(context, name)
         runCatching {
             cached.parentFile?.mkdirs()
@@ -139,5 +140,5 @@ internal object WaveformCache {
 
     /** The cache's bytes as levels; null for a file that is not one. */
     internal fun fromBytes(bytes: ByteArray): List<Float>? =
-        if (bytes.size != Waveforms.LEVELS) null else bytes.map { (it.toInt() and 0xff) / 255f }
+        if (bytes.size != Waveforms.LEVELS) null else FloatArray(bytes.size) { (bytes[it].toInt() and 0xff) / 255f }.asList()
 }

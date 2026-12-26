@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -53,6 +55,7 @@ import com.jemcik.jemrec.ui.StillReading
 import com.jemcik.jemrec.ui.UiState
 import com.jemcik.jemrec.ui.rememberRowLevels
 import com.jemcik.jemrec.ui.theme.JemRecTheme
+import com.jemcik.jemrec.ui.theme.Look
 import com.jemcik.jemrec.ui.theme.LookChoice
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -1005,6 +1008,31 @@ class ListScreensTest : ScreenTest() {
         assertEquals(before.id, after.id)
         assertEquals("the circle its size, nothing moved", before.size, after.size)
         assertEquals(listOf("Loading"), after.config[SemanticsProperties.ContentDescription])
+    }
+
+    @Test fun multitrackWarmsWaveformsOnBothSidesOfTheVisibleRows() {
+        val rows = twoDays()
+        for ((index, row) in rows.withIndex()) {
+            val file = WaveformCache.cacheFile(app, row.name)
+            file.parentFile!!.mkdirs()
+            file.writeBytes(Waveforms.toBytes(Waveforms.invented(index.toLong())))
+        }
+        val state = Fixtures.ready().copy(recordings = rows, visibleCount = rows.size)
+        Recordings.override = { rows }
+        val vm = viewModel(state)
+        show(look = LookChoice(Look.MULTITRACK)) { AppScaffold(state, vm) }
+        fun ready(index: Int) = Waveforms.peek(rows[index].name) != null
+        compose.waitUntil(5_000) { ready(2) && ready(11) }
+        fun lane() = compose.onNodeWithText("Caller 2").captureToImage().asAndroidBitmap()
+        val before = lane()
+        assertFalse("No full-library scan", ready(29))
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(34)
+        compose.waitUntil(5_000) { ready(29) && ready(43) }
+        assertTrue("First page still ready on the way back", ready(11))
+        assertFalse(ready(69))
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        assertTrue("Returning to the same lane draws the same graphic", before.sameAs(lane()))
+        assertTrue(RowsWithoutWaveform.rows.value.isEmpty())
     }
 
     /** A row without a waveform asks for it (WaveformFill works out what is
