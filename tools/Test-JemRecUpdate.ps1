@@ -15,8 +15,17 @@ try {
             ':app:testDebugUnitTest',
             '--tests', '*.calls.VoipTest',
             '--tests', '*.calls.BotimCallNotesTest',
+            '--tests', '*.calls.GoChatCallNotesTest',
             '--tests', '*.contract.PackageQueriesTest',
+            '--tests', '*.contract.PreferencesInventoryTest',
+            '--tests', '*.ui.SettingsFileTest.everyPreferenceTravelsOrStays',
+            '--tests', '*.ui.SettingsImportTest.goChatAndAnExplicitDateOnlyChoiceTravelTogether',
+            '--tests', '*.recordings.AppStorageTargetTest',
+            '--tests', '*.recordings.RecordingSaverTest.aPhoneContactIsInTheFilenameByDefault',
             '--tests', '*.recordings.FileNamesTest',
+            '--tests', '*.recordings.RecordingCallerOverridesTest',
+            '--tests', '*.text.TranslationsTest',
+            '--tests', '*.ui.screens.SettingsScreenshots.overview',
             '--tests', '*.ui.screens.SettingsScreenshots.messengerCallsBeforeAndroid14',
             '--tests', '*.ui.screens.SettingsScreenshots.messengerCallsNoneInstalled'
         )

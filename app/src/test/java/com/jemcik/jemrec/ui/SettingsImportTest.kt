@@ -793,11 +793,23 @@ class SettingsImportTest {
             ui.notUsed,
         )
         import()
-        assertEquals(FileNames.Format.DATE, FileNames.format(app))
+        assertEquals(FileNames.Format.DATE_AND_CALLER, FileNames.format(app))
         assertEquals(RecordingQuality.STANDARD, vm.state.value.quality)
         assertEquals(90, Retention.maxAgeDays(app))
         assertFalse(AfterCall.enabled(app))
         assertEquals(RecordingMode.ON_DEMAND, RecordingMode.of(app))
+    }
+
+    @Test fun goChatAndAnExplicitDateOnlyChoiceTravelTogether() {
+        vm.setVoipApp("net.gochat.app", true)
+        vm.setFileNames(FileNames.Format.DATE)
+        settle(vm)
+        export()
+        anotherPhone()
+        open()
+        import()
+        assertEquals(setOf("net.gochat.app"), VoipApps.enabled(app))
+        assertEquals(FileNames.Format.DATE, FileNames.format(app))
     }
 
     /** A messenger only a newer JemRec knows is left out; the others go on. */

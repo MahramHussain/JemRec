@@ -211,7 +211,7 @@ class VoipTest {
                 "imo", "messenger", "gvoice", "zoom", "wechat",
                 // 1.17
                 "jitsi", "teams",
-                "botim",
+                "botim", "gochat",
             ),
             VoipApps.TAGS,
         )
@@ -247,7 +247,7 @@ class VoipTest {
     @Test fun theAppsByName() {
         assertEquals(
             "WhatsApp, Telegram, Signal, Viber, Google Meet, imo, Messenger, Google Voice, Zoom, WeChat, " +
-                "Jitsi Meet, Microsoft Teams and BOTIM",
+                "Jitsi Meet, Microsoft Teams, BOTIM and GoChat",
             VoipApps.names(),
         )
         assertEquals(VoipApps.TAGS.size - 1, VoipApps.names(or = true).split(", ", " or ").size)
@@ -291,6 +291,7 @@ class VoipTest {
             "com.tencent.mm" to ("WeChat" to "wechat"),
             "org.jitsi.meet" to ("Jitsi Meet" to "jitsi"),
             "com.microsoft.teams" to ("Microsoft Teams" to "teams"),
+            "net.gochat.app" to ("GoChat" to "gochat"),
         ).forEach { (pkg, named) ->
             val app = VoipApps.forRecfile("jemrec_rec_1_voip-$pkg.dat")!!
             assertEquals(pkg, named, app.label to app.tag)

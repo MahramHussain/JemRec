@@ -16,9 +16,9 @@ import java.util.Locale
  *
  * Four ways to name one, chosen in Settings:
  *
- *   - DATE, the default and the only one before 0.12:
+ *   - DATE, the only one before 0.12:
  *     20261020_165705_out.ogg - when the call began, and which way it went.
- *   - DATE_AND_CALLER: the same, then who it was with -
+ *   - DATE_AND_CALLER, the default: the same, then who it was with -
  *     20261020_165705_out_Priya Shah.ogg - for anyone who browses the folder
  *     in a file manager or copies it to a computer.
  *   - DATE_AND_NUMBER: the same, then the number, even a contact's -
@@ -64,6 +64,8 @@ object FileNames {
 
     enum class Format { DATE, DATE_AND_CALLER, DATE_AND_NUMBER, HONOR }
 
+    internal val defaultFormat = Format.DATE_AND_CALLER
+
     private const val KEY = "file_names"
 
     /** Honor's Phone app, which plays recordings it finds in [HONOR_FOLDER]. */
@@ -73,7 +75,7 @@ object FileNames {
     private const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
 
     fun format(context: Context): Format =
-        runCatching { Format.valueOf(Prefs.of(context).getString(KEY, null)!!) }.getOrDefault(Format.DATE)
+        runCatching { Prefs.of(context).getString(KEY, null)?.let(Format::valueOf) }.getOrNull() ?: defaultFormat
 
     fun setFormat(context: Context, format: Format) {
         Prefs.of(context).edit { putString(KEY, format.name) }

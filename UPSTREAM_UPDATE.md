@@ -1,4 +1,32 @@
-# Maintaining the JemRec BOTIM build
+# Maintaining the JemRec BOTIM and GoChat build
+
+## Upstream baseline for the next update
+
+The latest integrated [official release is 1.25](https://github.com/jemcik/JemRec/releases/tag/1.25)
+at `8ce20d1d7c04451be26a1f1ccbf8a363d88d7d63`. The fork uses `origin`
+for MahramHussain/JemRec and `upstream` for jemcik/JemRec. Skip the one-time
+setup below on this clone. Check the next tag descends from this baseline.
+
+- Keep the manifest queries and `VoipApps` entries for `net.gochat.app`
+  (`gochat`) and `im.thebot.messenger` (`botim`). Both use the upstream
+  daemon and settings export. Preserve both tags when reading old filenames.
+- Keep GoChat notification handling separate from BOTIM notification IDs.
+  Retest `GoChatCaller`, `VoipCallNotes` and the per-recording caller editor.
+  The switches for recording and notification access remain opt-in.
+- Preserve `FileNames.defaultFormat` and the stored `file_names` key.
+  An absent choice uses **With the caller**. Explicit formats still win.
+- Keep fork text in matching `strings_fork.xml` files for each language.
+  Run `tools/Test-JemRecUpdate.ps1` after merging and inspect the Settings
+  and player screenshots when upstream changes their layout.
+- When updating AndroidX Core, check `AndroidFilePaths` against FileProvider.
+  The Robolectric shadow passes Android separators to the original root
+  check on Windows. Remove it when FileProvider handles host separators.
+  `AppStorageTargetTest` covers both valid and out-of-root paths.
+- On a supported phone, test incoming and outgoing GoChat voice and video
+  calls, back-to-back calls with different people, and a rejected call.
+  Check both voices, hang-up, app label, name, direction and playback after
+  reopening. Repeat with caller names off and with GoChat off. Automated
+  tests use simulated notifications and audio packets.
 
 ## Changes in the 1.18.4 fork
 
@@ -24,7 +52,7 @@ speed survives a route change, a seek and a pause, and that the waveform
 and media session follow playback. Check backup creation, bulk changes and
 restore with a test recording from an older installation.
 
-## Starting point
+## Historical starting point
 
 Inspected on 2026-12-04. The checked-out branch is `feature/botim-support`.
 It, local `main`, and `origin/main` all point to `8510981`. The official

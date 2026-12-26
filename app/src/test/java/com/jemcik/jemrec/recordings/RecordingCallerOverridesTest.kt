@@ -34,6 +34,17 @@ class RecordingCallerOverridesTest {
         assertEquals(recordings.map { it.name to it.uri }, reloaded.map { it.name to it.uri })
     }
 
+    @Test fun goChatNamesCanBeCorrectedWithoutChangingTheFile() {
+        val call = recording("20261212_123456_in_gochat.ogg")
+        assertEquals(true, call.canEditCaller)
+        assertEquals("GoChat call", RecordingMarks.withCallers(app, listOf(call)).single().title)
+        RecordingCallerOverrides(app).use { it.save(call.name, "Amal Hassan") }
+        val reopened = RecordingMarks.withCallers(app, listOf(call)).single()
+        assertEquals("Amal Hassan", reopened.title)
+        assertEquals(call.name, reopened.name)
+        assertEquals(false, recording("20261212_123457_out.ogg").canEditCaller)
+    }
+
     private fun recording(name: String) = Recording(
         name = name,
         uri = Uri.parse("content://test/recordings").buildUpon().appendPath(name).build(),

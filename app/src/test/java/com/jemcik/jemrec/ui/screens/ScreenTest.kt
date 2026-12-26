@@ -341,7 +341,7 @@ abstract class ScreenTest {
             "Daniel Okafor|Dr\\. Lena Vogel|Hana Sato|Marcus Chen|Olena Koval|Olivia Bennett|Priya Raman|Sofia Marchetti|Taras Shevchuk",
             "\\p{Lu}{2}", // A person's initials.
             "Google Meet|Google Voice|imo|imo Lite|Jitsi Meet|Messenger|Microsoft Teams|Signal|Telegram|Telegram \\(telegram\\.org\\)|" +
-                "Viber|WeChat|WhatsApp|WHATSAPP|WhatsApp, Telegram|Zoom",
+                "Viber|WeChat|WhatsApp|WHATSAPP|WhatsApp, Telegram|Zoom|BOTIM|GoChat",
             "2G|VoLTE",
             "Recordings/JemRec|Sounds/CallRecord",
             "App launch|Find JemRec, switch it to Manage manually, and leave its switches on\\.", // AutoStart's, made in the test.

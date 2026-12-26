@@ -473,7 +473,7 @@ private fun playerControls(state: UiState, events: RowEvents, tint: Color, on: C
             androidx.compose.material3.TextButton(
                 onClick = { expanded.value = true },
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                modifier = Modifier.semantics { contentDescription = "Playback speed" },
+                modifier = Modifier.semantics { contentDescription = words(R.string.playback_speed) },
             ) {
                 Text(label(state.playbackSpeed), color = if (state.playbackSpeed == 1f) tint else on, maxLines = 1)
             }

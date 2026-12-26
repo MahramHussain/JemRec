@@ -43,6 +43,8 @@ object VoipApps {
     private const val KEY = "voip_apps"
     internal const val BOTIM_PACKAGE = "im.thebot.messenger"
     internal const val BOTIM_TAG = "botim"
+    internal const val GOCHAT_PACKAGE = "net.gochat.app"
+    internal const val GOCHAT_TAG = "gochat"
 
     /**
      * A messenger: its package, what it is called - in the ask-first
@@ -131,6 +133,7 @@ object VoipApps {
         App("org.jitsi.meet", "Jitsi Meet", "jitsi", callerIn = CallerIn.NOWHERE),
         App("com.microsoft.teams", "Microsoft Teams", "teams", callerIn = CallerIn.TITLE),
         App(BOTIM_PACKAGE, "BOTIM", BOTIM_TAG),
+        App(GOCHAT_PACKAGE, "GoChat", GOCHAT_TAG),
     )
 
     /*

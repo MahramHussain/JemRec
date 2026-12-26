@@ -112,7 +112,7 @@ class PreferencesInventoryTest {
         assertTrue("a beep after the greeting", AnsweringMachine.beep(context))
         assertEquals("default", AnsweringMachine.sim(context))
         assertEquals("music", AnsweringMachine.route(context))
-        assertEquals(FileNames.Format.DATE, FileNames.format(context))
+        assertEquals(FileNames.Format.DATE_AND_CALLER, FileNames.format(context))
         assertEquals(RecordingQuality.STANDARD, QualitySetting.of(context))
         assertEquals(OffMode.KEEP_DEBUGGING, DebugSwitchesOff.mode(context))
         assertEquals(emptySet<DebugSwitch>(), DebugSwitchesOff.switchedOff(context))
@@ -160,6 +160,7 @@ class PreferencesInventoryTest {
          *  preference keys, plus the few key-named constants that are file
          *  and extra names, which a rename breaks just the same. */
         val KEYS = listOf(
+            "playback_speed",
             "adb_private_key.der", "adb_refused_in_a_row", "after_call_notice", "answer_beep", "answer_cleared_by_update", "answer_default_sim",
             "answer_delay_s", "answer_dnd_short", "answer_longest_s", "answer_messages_", "answer_mixer_", "answer_on", "answer_result_",
             "answer_route", "answer_routes_by_path", "answer_sim", "answer_sim_count", "answer_stage_one", "answer_strangers_at_once", "answer_test",

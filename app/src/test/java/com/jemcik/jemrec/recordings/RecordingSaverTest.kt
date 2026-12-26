@@ -74,6 +74,8 @@ class RecordingSaverTest {
 
     @Before fun setUp() {
         ShadowLog.clear()
+        // The storage and retry fixtures below target exact date-only paths.
+        FileNames.setFormat(context, FileNames.Format.DATE)
         fakes.install(now)
         listening.launch { RecordingSaver.saved.collect { announced += it } }
     }
@@ -567,6 +569,16 @@ class RecordingSaverTest {
         assertEquals(listOf(Recorded(t, true, 30)), ledger().skipped)
         assertEquals(listOf(file), announced)
         assertTrue(logged("save: $file is a call the rules leave out - deleting it unsaved"))
+    }
+
+    @Test fun aPhoneContactIsInTheFilenameByDefault() {
+        Prefs.of(context).edit { remove("file_names") }
+        ruled().known["+380501234567"] = 7L to "Mum"
+        val file = recfile()
+        fakes.files[file] = stream(10)
+        val saved = save(file) as Outcome.Saved
+        assertTrue(saved.name.endsWith("_in_Mum.ogg"))
+        assertEquals("Mum", FileNames.parse(saved.name)?.caller)
     }
 
     @Test fun aContactsCallTheRulesKeepIsSaved() {

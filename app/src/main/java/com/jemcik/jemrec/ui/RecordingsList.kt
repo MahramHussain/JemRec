@@ -73,7 +73,7 @@ internal class RecordingsList(
 
     suspend fun editCaller(recording: Recording, name: String): Boolean {
         val caller = name.trim()
-        if (!recording.isBotim || caller.isEmpty()) return false
+        if (!recording.canEditCaller || caller.isEmpty()) return false
         try {
             withContext(Dispatchers.IO) {
                 RecordingCallerOverrides(app).use { it.save(recording.name, caller) }
@@ -98,8 +98,8 @@ internal class RecordingsList(
             val synced = runCatching { backup.sync(app) }.isSuccess
             val written = RecordingTags.writeKept(app, recordings)
             val warning = when {
-                !synced -> "Bookmark backup failed. Reconnect it in Settings."
-                !linked && written < recordings.size -> "Saved in this app only. Set up Bookmark backup in Settings before uninstalling."
+                !synced -> words(R.string.bookmark_failed)
+                !linked && written < recordings.size -> words(R.string.bookmark_local)
                 else -> return@launch
             }
             withContext(Dispatchers.Main) {

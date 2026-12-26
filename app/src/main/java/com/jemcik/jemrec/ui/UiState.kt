@@ -313,7 +313,7 @@ data class UiState(
     val monoCalls: Boolean = false,
 
     /** How new recordings are named. See FileNames. */
-    val fileNames: FileNames.Format = FileNames.Format.DATE,
+    val fileNames: FileNames.Format = FileNames.defaultFormat,
     /** Exact call tracking - see CallTracking. On unless turned off. */
     val callTracking: Boolean = true,
     /** Messenger calls: the supported apps installed here, the ones switched

@@ -218,6 +218,7 @@ class SettingsFileTest {
             // Done by hand on each phone, and named in the file (ByHand).
             "answer_on", "call_button", "phone_calls_mono", "recordings_tree_uri", "start_without_wifi", "voip_names",
             // This phone's: its SIMs, its recordings and calls, its pairing.
+            "playback_speed", // Last speed used by this phone's player.
             "answer_sim", "answer_sim_count", "answer_default_sim", "answer_route", "answer_routes_by_path", "answer_mixer_", "answer_messages_",
             "answer_result_", "answer_stage_one", "answer_test", "answer_volte_cleared", "answer_cleared_by_update", "call_button_place",
             "keep_paired_asked", "keep_paired_refused", "keep_paired_wish", "hide_debug_notification",

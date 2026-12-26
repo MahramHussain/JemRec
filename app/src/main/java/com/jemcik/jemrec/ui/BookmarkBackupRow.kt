@@ -13,7 +13,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.jemcik.jemrec.Prefs
+import com.jemcik.jemrec.R
 import com.jemcik.jemrec.recordings.BookmarkBackup
+import com.jemcik.jemrec.text.words
 
 @Composable
 internal fun BookmarkBackupRow(vm: MainViewModel) {
@@ -31,24 +33,20 @@ internal fun BookmarkBackupRow(vm: MainViewModel) {
         if (it != null) vm.linkBookmarks(it, restore = true)
     }
     SettingsRow(
-        title = "Bookmark backup",
-        summary = if (linked) "Linked · Updates when you change a bookmark" else "Keep bookmarks across reinstalls or restore a backup",
+        title = words(R.string.bookmark_backup),
+        summary = words(if (linked) R.string.bookmark_linked else R.string.bookmark_summary),
         icon = SettingsIcons.Folder,
         onClick = { show = true },
     )
     if (show) AlertDialog(
         onDismissRequest = { show = false },
-        title = { Text("Bookmark backup") },
-        text = { Text(
-            "Create a file outside app storage before uninstalling. It updates automatically and contains only hashed file names and bookmark states. " +
-                "Keep your recordings separately with their original names.\n\n" +
-                "After reinstalling, restore this file before enabling auto-delete. JemRec will keep updating the file you select."
-        ) },
+        title = { Text(words(R.string.bookmark_backup)) },
+        text = { Text(words(R.string.bookmark_help)) },
         confirmButton = {
-            TextButton(onClick = { show = false; create.launch("JemRec-bookmarks.txt") }) { Text("Create backup") }
+            TextButton(onClick = { show = false; create.launch("JemRec-bookmarks.txt") }) { Text(words(R.string.bookmark_create)) }
         },
         dismissButton = {
-            TextButton(onClick = { show = false; open.launch(arrayOf("*/*")) }) { Text("Restore") }
+            TextButton(onClick = { show = false; open.launch(arrayOf("*/*")) }) { Text(words(R.string.bookmark_restore)) }
         },
     )
 }

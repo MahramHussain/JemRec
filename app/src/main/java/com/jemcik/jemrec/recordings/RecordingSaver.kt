@@ -384,8 +384,7 @@ object RecordingSaver {
 
         // Who it was with - asked only when something needs to know: the
         // rules on whose calls to record, or a file name with the caller in it.
-        // With neither, which is the default, this is skipped entirely and a
-        // call is saved exactly as it always was.
+        // With neither, the lookup is skipped entirely.
         val format = FileNames.format(context)
         val ruled = CallRules.applies(context, startedAt.time)
 

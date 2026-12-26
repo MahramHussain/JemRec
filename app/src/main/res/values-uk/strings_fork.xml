@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bookmark_backup">Резервна копія закладок</string>
+    <string name="bookmark_linked">Підключено · Оновлюється зі зміною закладок</string>
+    <string name="bookmark_summary">Зберігайте закладки після перевстановлення або відновіть їх із копії</string>
+    <string name="bookmark_help">Перед видаленням додатка створіть файл поза його сховищем. Файл оновлюється автоматично й містить лише хеші назв файлів і стан закладок. Зберігайте записи окремо з початковими назвами.\n\nПісля перевстановлення відновіть закладки з цього файлу, перш ніж увімкнути автоматичне видалення. JemRec і далі оновлюватиме вибраний файл.</string>
+    <string name="bookmark_create">Створити копію</string>
+    <string name="bookmark_restore">Відновити</string>
+    <string name="bookmark_link_failed">Не вдалося підключити копію. Виберіть доступну для запису копію JemRec або створіть нову.</string>
+    <string name="bookmark_restored">Закладки відновлено. Копію підключено.</string>
+    <string name="bookmark_connected">Резервну копію закладок підключено.</string>
+    <string name="bookmark_failed">Не вдалося оновити копію закладок. Підключіть її знову в налаштуваннях.</string>
+    <string name="bookmark_local">Збережено лише в додатку. Перед видаленням налаштуйте резервне копіювання закладок.</string>
+    <string name="edit_caller">Змінити ім’я співрозмовника</string>
+    <string name="caller_name">Ім’я співрозмовника</string>
+    <string name="caller_save_failed">Не вдалося зберегти ім’я. Повторіть спробу.</string>
+    <string name="caller_save">Зберегти</string>
+    <string name="playback_speed">Швидкість відтворення</string>
+</resources>

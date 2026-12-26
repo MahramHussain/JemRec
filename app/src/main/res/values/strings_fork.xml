@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bookmark_backup">Bookmark backup</string>
+    <string name="bookmark_linked">Linked · Updates when you change a bookmark</string>
+    <string name="bookmark_summary">Keep bookmarks across reinstalls or restore a backup</string>
+    <string name="bookmark_help">Create a file outside app storage before uninstalling. It updates automatically and contains only hashed file names and bookmark states. Keep your recordings separately with their original names.\n\nAfter reinstalling, restore this file before enabling auto-delete. JemRec will keep updating the file you select.</string>
+    <string name="bookmark_create">Create backup</string>
+    <string name="bookmark_restore">Restore</string>
+    <string name="bookmark_link_failed">Could not link backup. Choose a writable JemRec backup or create a new one.</string>
+    <string name="bookmark_restored">Bookmarks restored. Backup linked.</string>
+    <string name="bookmark_connected">Bookmark backup linked.</string>
+    <string name="bookmark_failed">Bookmark backup failed. Reconnect it in Settings.</string>
+    <string name="bookmark_local">Saved in this app only. Set up Bookmark backup in Settings before uninstalling.</string>
+    <string name="edit_caller">Edit caller name</string>
+    <string name="caller_name">Caller name</string>
+    <string name="caller_save_failed">Couldn\'t save the caller name. Try again.</string>
+    <string name="caller_save">Save</string>
+    <string name="playback_speed">Playback speed</string>
+</resources>

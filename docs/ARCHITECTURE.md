@@ -2981,8 +2981,8 @@ capped review, reproduced in RecordingSaverTest).
 
 ## File names
 
-- **Date and time**, the default - `20261020_165705_out.ogg`.
-- **With the caller** - `20261020_165705_out_Priya Raman.ogg`.
+- **Date and time** - `20261020_165705_out.ogg`.
+- **With the caller**, the default in this fork - `20261020_165705_out_Priya Raman.ogg`.
 - **With the phone number** - `20261020_165705_out_+447700900123.ogg`: the
   number even for a contact, for a program that sorts the files by who the
   call was with ([#71](https://github.com/jemcik/JemRec/issues/71)). That

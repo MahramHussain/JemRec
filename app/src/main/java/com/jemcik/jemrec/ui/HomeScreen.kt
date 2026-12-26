@@ -95,7 +95,7 @@ fun HomeScreen(
     val narrowed = narrowingOf(state, vm, calls = false)
     val searchFocus = rememberSearchFocus(narrowed.searchOpen, narrowingAside)
     val editable = state.selected.singleOrNull()?.let { selected ->
-        state.recordings.firstOrNull { it.name == selected && it.isBotim }
+        state.recordings.firstOrNull { it.name == selected && it.canEditCaller }
     }
     var editingCaller by rememberSaveable { mutableStateOf<String?>(null) }
     if (editable != null && editable.name == editingCaller) {
@@ -417,7 +417,7 @@ fun HomeScreen(
                         if (state.selected.isNotEmpty() && !state.listUnread) {
                             if (editable != null) {
                                 IconButton(onClick = { haptics.tap(); editingCaller = editable.name }) {
-                                    Icon(Icons.Filled.Edit, contentDescription = "Edit caller name")
+                                    Icon(Icons.Filled.Edit, contentDescription = words(R.string.edit_caller))
                                 }
                             }
                             // Keep marks them all, or - when every one is
@@ -571,16 +571,16 @@ private fun EditRecordingCallerDialog(recording: Recording, vm: MainViewModel, o
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text("Edit caller name") },
+        title = { Text(words(R.string.edit_caller)) },
         text = {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it; failed = false },
-                label = { Text("Caller name") },
+                label = { Text(words(R.string.caller_name)) },
                 singleLine = true,
                 enabled = !saving,
                 isError = failed,
-                supportingText = if (failed) ({ Text("Couldn't save the caller name. Try again.") }) else null,
+                supportingText = if (failed) ({ Text(words(R.string.caller_save_failed)) }) else null,
             )
         },
         confirmButton = {
@@ -593,9 +593,9 @@ private fun EditRecordingCallerDialog(recording: Recording, vm: MainViewModel, o
                         saving = false
                     }
                 },
-            ) { Text("Save") }
+            ) { Text(words(R.string.caller_save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text(words(R.string.home_cancel)) } },
     )
 }
 

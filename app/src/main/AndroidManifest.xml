@@ -243,6 +243,7 @@
         <package android:name="org.jitsi.meet" />
         <package android:name="com.microsoft.teams" />
         <package android:name="im.thebot.messenger" />
+        <package android:name="net.gochat.app" />
         <!--
           The shell, whose permissions decide whether messenger calls can be
           recorded at all: see VoipApps.supported.

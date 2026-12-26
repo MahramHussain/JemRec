@@ -215,9 +215,9 @@ class MainViewModel @JvmOverloads constructor(
             }
             refresh()
             val message = when {
-                !ok -> "Could not link backup. Choose a writable JemRec backup or create a new one."
-                restore -> "Bookmarks restored. Backup linked."
-                else -> "Bookmark backup linked."
+                !ok -> words(R.string.bookmark_link_failed)
+                restore -> words(R.string.bookmark_restored)
+                else -> words(R.string.bookmark_connected)
             }
             android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
         }

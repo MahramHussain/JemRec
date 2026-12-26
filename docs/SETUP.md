@@ -363,9 +363,10 @@ was with; its screen asks for it if you have not given it.
 **File names**, in Settings, decides what a new recording is called. Recordings
 you already have keep their names.
 
-- **Date and time**, the default: `20261020_165705_out.ogg` — when the call
+- **Date and time** — `20261020_165705_out.ogg` shows when the call
   began, and which way it went.
-- **With the caller**: `20261020_165705_out_Priya Raman.ogg` — easier to find
+- **With the caller** is the default in this fork. A file such as
+  `20261020_165705_out_Priya Raman.ogg` is easier to find
   in a file manager or on a computer.
 - **With the phone number**: `20261020_165705_out_+447700900123.ogg` — the
   number with its country code, even a contact's, for a program that sorts
@@ -389,7 +390,7 @@ to itself, and no other app can add one to its call history.
 ## Messenger calls
 
 **Messenger calls**, in Settings, records WhatsApp, Telegram, Signal, Viber,
-imo, Messenger, Google Voice, Zoom, WeChat, Jitsi Meet and Microsoft Teams
+imo, Messenger, Google Voice, Zoom, WeChat, Jitsi Meet, Microsoft Teams, BOTIM and GoChat
 calls too, and Google Meet calls and meetings — both sides, you on the left
 channel and the other person on the right (up to JemRec 0.24, the other way
 round). Each app has its own switch, and all are off until you turn one on. The
@@ -450,6 +451,13 @@ notifications of the apps you switched on - the last 60, deleted when you turn
 it off. JemRec's recorder grants it, so turning it on needs JemRec ready to
 record. Jitsi Meet's notification names nobody, so its recordings carry no
 name.
+
+For **GoChat**, turn on both **GoChat** and **Show who called** under
+**Settings → Messenger calls**. With the default **With the caller** format,
+a recording can be named `20261020_165705_in_gochat_Amal Hassan.ogg`.
+Without a name in the call notification, the file keeps the app tag.
+To correct a GoChat or BOTIM name, select one recording and tap the pencil.
+This changes its label in JemRec and leaves the file path and bookmarks intact.
 
 Tested on an Honor with Viber, Telegram and WhatsApp, both directions, and with
 Google Meet: calls both ways and a meeting. Google Voice was tested by a user

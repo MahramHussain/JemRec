@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.core.content.edit
 import com.jemcik.jemrec.Prefs
 import com.jemcik.jemrec.calls.CallLogLookup
+import com.jemcik.jemrec.calls.VoipApps
 import com.jemcik.jemrec.calls.VoipCallNotes
 
 /**
@@ -436,24 +437,22 @@ internal object RecordingMarks {
     fun withCallers(context: Context, recordings: List<Recording>): List<Recording> {
         val callers = CallLogLookup.labelsFor(context, recordings)
         val noted = if (recordings.any { it.parsedName?.app != null }) Callers.all(context) else emptyMap()
-        val overrides = if (recordings.any { it.isBotim }) RecordingCallerOverrides.read(context) else emptyMap()
+        val overrides = if (recordings.any { it.canEditCaller }) RecordingCallerOverrides.read(context) else emptyMap()
         val named = recordings.map { recording ->
             val caller = callers[recording.name]
             val fromName = recording.parsedName
             // A messenger call is never in the call log: who it was comes
             // from its name, or from what was noted when it was saved, or it
             // is simply that app's call.
-            val messenger = recording.app?.let { app -> noted[recording.name] ?: appCall(app) }
-            val label = if (recording.isBotim) {
-                overrides[recording.name] ?: sequenceOf(fromName?.caller, noted[recording.name])
-                    .filterNotNull()
-                    .firstOrNull { !VoipCallNotes.isBotimOngoingStatus(it) }
-                    ?: appCall("BOTIM")
-            } else {
-                caller?.label ?: fromName?.caller ?: fromName?.number ?: messenger
+            val label = recording.app?.let { app ->
+                val botim = fromName?.app == VoipApps.BOTIM_TAG
+                overrides[recording.name]
+                    ?: fromName?.caller?.takeUnless { botim && VoipCallNotes.isBotimOngoingStatus(it) }
+                    ?: noted[recording.name]?.takeUnless { botim && VoipCallNotes.isBotimOngoingStatus(it) }
+                    ?: appCall(app)
             }
             recording.copy(
-                caller = label,
+                caller = label ?: caller?.label ?: fromName?.caller ?: fromName?.number,
                 callerPhoto = caller?.photo,
                 number = caller?.number ?: fromName?.number,
                 callerFavorite = caller?.favorite ?: false,

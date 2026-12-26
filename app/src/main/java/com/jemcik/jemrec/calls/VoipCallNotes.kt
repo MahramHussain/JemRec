@@ -94,16 +94,26 @@ internal object VoipCallNotes {
         // constant is compiled in as that string. So read on every version.
         @SuppressLint("InlinedApi")
         val callType = extras.getInt(Notification.EXTRA_CALL_TYPE, 0)
+        val goChat = pkg == VoipApps.GOCHAT_PACKAGE
+        if (goChat) {
+            if (notification.category == Notification.CATEGORY_MESSAGE ||
+                notification.category == Notification.CATEGORY_MISSED_CALL ||
+                extras.containsKey(Notification.EXTRA_MESSAGES)
+            ) return
+        }
         val botim = pkg == VoipApps.BOTIM_PACKAGE
         val runningCall = if (botim) {
             (id == BOTIM_RING || id == BOTIM_ONGOING) && notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0
         } else {
             notification.flags and ONGOING_SERVICE == ONGOING_SERVICE
         }
-        val isCall = notification.category == Notification.CATEGORY_CALL ||
-            callType != 0 || extras.containsKey(Notification.EXTRA_CALL_PERSON) ||
-            notification.fullScreenIntent != null || runningCall
-        if (!isCall) return
+        val markedCall = notification.category == Notification.CATEGORY_CALL ||
+            callType != 0 || extras.containsKey(Notification.EXTRA_CALL_PERSON) || notification.fullScreenIntent != null
+        if (!markedCall && !runningCall) return
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        // A foreground upload can also be ongoing. Do not store its title or text as a caller.
+        if (goChat && !markedCall && !GoChatCaller.isCall(rawTitle, text)) return
         val person = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 extras.getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java)
@@ -112,19 +122,15 @@ internal object VoipCallNotes {
                 extras.getParcelable<Person>(Notification.EXTRA_CALL_PERSON)
             }
         }.getOrNull()
-        val label = VoipApps.byPackage(pkg)?.label
-        val title = clean(extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), label)
+        val app = VoipApps.byPackage(pkg)
+        val label = app?.label
+        val title = clean(rawTitle, label)
         val botimStatus = if (botim && title != null) botimStatus(context, title) else null
         val name = if (botim) {
             clean(person?.name?.toString(), label)?.takeUnless { botimStatus(context, it) != null }
                 ?: title?.takeIf { botimStatus == null }
         } else {
-            callerIn(
-                VoipApps.byPackage(pkg),
-                person = person?.name?.toString(),
-                title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
-                text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
-            )
+            callerIn(app, person?.name?.toString(), rawTitle, text)
         }
         val incoming = when (callType) {
             Notification.CallStyle.CALL_TYPE_INCOMING, Notification.CallStyle.CALL_TYPE_SCREENING -> true
@@ -132,6 +138,7 @@ internal object VoipCallNotes {
             else -> when {
                 botimStatus == "bot_outgoing_call" -> null
                 botim && id == BOTIM_RING -> true
+                goChat && GoChatCaller.isIncoming(title, text) -> true
                 notification.fullScreenIntent != null -> true
                 else -> null
             }
@@ -175,8 +182,9 @@ internal object VoipCallNotes {
     /** Who the call is with, as [app]'s call notification says it: the
      *  [person] Android's call style names, else its [title] or [text], by
      *  the app's own way (VoipApps.CallerIn). Pure. */
-    internal fun callerIn(app: VoipApps.App?, person: String?, title: String?, text: String?): String? =
-        when (app?.callerIn) {
+    internal fun callerIn(app: VoipApps.App?, person: String?, title: String?, text: String?): String? {
+        if (app?.pkg == VoipApps.GOCHAT_PACKAGE) return GoChatCaller.name(app.label, person, title, text)
+        return when (app?.callerIn) {
             VoipApps.CallerIn.NOWHERE -> null
             VoipApps.CallerIn.TITLE -> listOf(person, title).firstNotNullOfOrNull { clean(it, null) }
                 // "Teams", the app's name on the phone, as its tag.
@@ -184,6 +192,7 @@ internal object VoipCallNotes {
             VoipApps.CallerIn.TITLE_OR_TEXT, null ->
                 clean(person, app?.label) ?: clean(title, app?.label) ?: clean(text, app?.label)
         }
+    }
 
     /** A name, unless it is empty or names the app - "Viber", "Ongoing
      *  Telegram call" - which is the app talking about itself. */
