@@ -4,6 +4,10 @@
 
 # JemRec
 
+**[Download the latest BOTIM + GoChat APK](https://github.com/MahramHussain/JemRec/releases/latest/download/JemRec-debug.apk)** · [Fork releases](https://github.com/MahramHussain/JemRec/releases)
+
+Use this fork’s signed debug APK to update an existing fork installation. The F-Droid and upstream links below use different signing certificates.
+
 **A call recorder for unrooted Android — phone and messenger calls.**
 
 Both sides of the call. No root, no computer, no second app —<br>

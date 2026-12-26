@@ -92,8 +92,11 @@ def publish(commit, apk, version):
         raise RuntimeError("Draft APK differs from the local build. Inspect the release before retrying.")
     if request(f"git/ref/heads/{BRANCH}")["object"]["sha"] != commit:
         raise RuntimeError("Branch moved. Leaving the older build as a draft.")
-    request(path, "PATCH", {"draft": False, "body": notes, "make_latest": "true"})
-    print("Published:", asset["browser_download_url"])
+    published = request(path, "PATCH", {"draft": False, "body": notes, "make_latest": "true"})
+    if published["draft"] or published["tag_name"] != tag:
+        raise RuntimeError("GitHub did not publish the expected release")
+    print("Published:", published["html_url"])
+    print(f"Download: https://github.com/{REPO}/releases/latest/download/{NAME}")
 
 
 def main():
