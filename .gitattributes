@@ -1,4 +1,5 @@
 shellserver/build.sh text eol=lf
+tools/apk-reference-transaction text eol=lf
 
 # The vendored libadb sources are verified byte for byte.
 libadb/** text eol=lf

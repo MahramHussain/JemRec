@@ -1,5 +1,31 @@
 # Maintaining the JemRec BOTIM and GoChat build
 
+## Download the current APK
+
+[Download JemRec-debug.apk](https://github.com/MahramHussain/JemRec/releases/latest/download/JemRec-debug.apk)
+or [browse previous builds](https://github.com/MahramHussain/JemRec/releases).
+These are debug builds of the fork. For an in-place update, use the same
+signing certificate as your current installation (section 5).
+
+On the signing PC a local Git hook runs after a successful push of
+`feature/botim-support` to `origin`. It builds that exact commit in a temporary
+directory, checks the certificate, uploads a draft, checks the GitHub asset
+digest and publishes the release under `apk-<commit>`. The key stays on the
+PC. Keep these tags separate from the original project's numeric tags.
+
+The hook uses Python 3, JDK 21, the Android SDK, Git Credential Manager
+and the standard HTTPS origin. For a new clone on the signing PC, review
+the scripts first. If the clone has no reference-transaction hook or custom
+hooks path, install it from the project root with
+`Copy-Item tools/apk-reference-transaction .git/hooks/reference-transaction`.
+Run `python -I tools/publish_apk.py --check` for a local verification.
+If publishing fails, the Git push still stands. Inspect any draft and run
+`python -I tools/publish_apk.py --retry` for the current remote-tracking tip.
+
+The separate [Fork APK workflow](https://github.com/MahramHussain/JemRec/actions/workflows/fork-apk.yml)
+also provides a test artifact for branch pushes from other machines. Its
+temporary signing key changes between runners. Use Releases for updates.
+
 ## Upstream baseline for the next update
 
 The latest integrated [official release is 1.25](https://github.com/jemcik/JemRec/releases/tag/1.25)
@@ -46,7 +72,8 @@ for matching names, including marks removed from read-only files. The
 selected file becomes the active backup. If an update fails, create a new
 backup while the current installation still has the marks.
 
-The speed menu appears in the expanded player in Memo, Deck and Multitrack.
+The player expands and folds in Memo, Deck and Multitrack. Each tap on
+playback speed steps through 1×, 1.5×, 1.75×, 2×, then back to 1×.
 Its setting applies to playback only. When updating upstream, check that
 speed survives a route change, a seek and a pause, and that the waveform
 and media session follow playback. Check backup creation, bulk changes and

@@ -1,0 +1,12 @@
+#!/bin/sh
+# A successful push updates our remote-tracking ref. Ignore fetches and local edits.
+[ "$1" = committed ] || exit 0
+while read -r old new ref; do
+    [ "$ref" = refs/remotes/origin/feature/botim-support ] || continue
+    [ "$new" != 0000000000000000000000000000000000000000 ] || continue
+    [ "$(git reflog show -1 --format=%gs "$ref")" = "update by push" ] || continue
+    python -I tools/publish_apk.py "$new" </dev/null >&2 || {
+        echo "Push succeeded but APK publishing failed. Retry with python -I tools/publish_apk.py --retry" >&2
+        exit 1
+    }
+done
