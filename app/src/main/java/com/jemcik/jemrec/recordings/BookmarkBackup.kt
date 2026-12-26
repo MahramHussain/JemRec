@@ -3,6 +3,8 @@ package com.jemcik.jemrec.recordings
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import com.jemcik.jemrec.Prefs
 import java.security.MessageDigest
 
@@ -68,17 +70,17 @@ internal object BookmarkBackup {
             val entries = imported + RecordingMarks.Keep.snapshot(context).filter { it.drop(1) !in keys }
             if (!restore || imported != entries) write(context, uri, entries)
             RecordingMarks.Keep.restore(context, imported)
-            Prefs.of(context).edit().putString(URI, uri.toString()).apply()
+            Prefs.of(context).edit { putString(URI, uri.toString()) }
         } catch (e: Exception) {
             if (old != uri.toString()) runCatching { resolver.releasePersistableUriPermission(uri, FLAGS) }
             throw e
         }
-        if (old != null && old != uri.toString()) runCatching { resolver.releasePersistableUriPermission(Uri.parse(old), FLAGS) }
+        if (old != null && old != uri.toString()) runCatching { resolver.releasePersistableUriPermission(old.toUri(), FLAGS) }
     }
 
     @Synchronized
     fun sync(context: Context) {
-        val uri = Prefs.of(context).getString(URI, null)?.let(Uri::parse) ?: return
+        val uri = Prefs.of(context).getString(URI, null)?.toUri() ?: return
         val entries = RecordingMarks.Keep.snapshot(context)
         if (decode(read(context, uri)) != entries) write(context, uri, entries)
     }

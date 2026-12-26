@@ -499,12 +499,14 @@ class MainViewModel @JvmOverloads constructor(
      *  while the screen is (EarWatch). */
     fun screenResumed(resumed: Boolean) = playback.resumed(resumed)
 
-    /** The player's earpiece button. */
-    override fun chooseSpeed(speed: Float) {
+    /** Read the current speed here so two taps within one frame both count. */
+    override fun cycleSpeed() {
+        val speed = PlaybackSpeed.next(_state.value.playbackSpeed)
         PlaybackSpeed.set(getApplication(), speed)
         _state.update { it.copy(playbackSpeed = speed) }
     }
 
+    /** The player's earpiece button. */
     override fun chooseOutput(output: Output) = playback.choose(output)
 
     /** Settings' "Play recordings": saved, and what plays follows it. */

@@ -6,7 +6,9 @@ import com.jemcik.jemrec.Prefs
 
 internal object PlaybackSpeed {
     const val KEY = "playback_speed"
-    val options = listOf(1f, 1.5f, 1.75f, 2f)
+    private val options = listOf(1f, 1.5f, 1.75f, 2f)
+
+    fun next(current: Float): Float = options[(options.indexOf(current) + 1) % options.size]
 
     fun of(context: Context): Float =
         Prefs.of(context).getFloat(KEY, 1f).takeIf { it in options } ?: 1f

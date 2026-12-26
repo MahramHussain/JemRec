@@ -5,6 +5,7 @@ import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +27,7 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -80,6 +82,7 @@ import com.jemcik.jemrec.answering.AnswerDiagnostics
 import com.jemcik.jemrec.answering.Greeting
 import com.jemcik.jemrec.calls.CallHistory
 import com.jemcik.jemrec.capture.FakeRecorder
+import com.jemcik.jemrec.playback.PlaybackSpeed
 import com.jemcik.jemrec.playback.SoundPosition
 import com.jemcik.jemrec.recorder.OffReminder
 import com.jemcik.jemrec.recorder.RecorderSwitch
@@ -99,7 +102,9 @@ import com.jemcik.jemrec.ui.MEMO_MARK_IN_SETTINGS
 import com.jemcik.jemrec.ui.MainViewModel
 import com.jemcik.jemrec.ui.headerSpeech
 import com.jemcik.jemrec.ui.RecorderStatus
+import com.jemcik.jemrec.ui.RecordingRow
 import com.jemcik.jemrec.ui.RecordingsNarrowing
+import com.jemcik.jemrec.ui.RowEvents
 import com.jemcik.jemrec.ui.SETTINGS_BAR
 import com.jemcik.jemrec.ui.STEADY_LINE
 import com.jemcik.jemrec.ui.STEADY_SHOWN
@@ -1559,16 +1564,78 @@ class BehaviourTest : ScreenTest() {
         assertTrue("$look: the pause key is under the photo", compose.onNodeWithContentDescription("Pause").getBoundsInRoot().top > photoBottom)
     }
 
-    @Test fun playbackSpeedMenuChangesSpeed() {
+    @Test fun playbackSpeedCyclesOnEachTap() {
         val vm = viewModel(Fixtures.playing(waveform = null))
         showApp(vm)
-        compose.onNodeWithContentDescription("Playback speed").performClick()
-        compose.onNodeWithText("1.5×").assertIsDisplayed()
-        compose.onNodeWithText("2×").assertIsDisplayed()
-        compose.onNodeWithText("1.75×").performClick()
-        compose.waitForIdle()
-        assertEquals(1.75f, vm.state.value.playbackSpeed, 0f)
+        val button = compose.onNodeWithContentDescription("Playback speed")
+        button.assert(hasText("1×")).assertHasClickAction()
+        for ((speed, label) in listOf(1.5f to "1.5×", 1.75f to "1.75×", 2f to "2×", 1f to "1×")) {
+            button.performClick()
+            compose.waitForIdle()
+            button.assert(hasText(label))
+            button.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label))
+            assertEquals(speed, vm.state.value.playbackSpeed, 0f)
+            assertEquals(speed, PlaybackSpeed.of(RuntimeEnvironment.getApplication()), 0f)
+        }
+        // A second click can arrive while the first label is still on screen.
+        button.performSemanticsAction(SemanticsActions.OnClick) { click -> click(); click() }
+        button.assert(hasText("1.75×"))
     }
+
+    private fun playerFold(look: Look) {
+        val open = Fixtures.playing(playing = false)
+        val closed = Fixtures.ready()
+        var state by mutableStateOf(closed)
+        val events = object : RowEvents by RowEvents.None {
+            override fun play(recording: Recording) { state = open.copy(playingName = recording.name) }
+            override fun stopPlaying() { state = closed }
+        }
+        show(look = LookChoice(look)) {
+            Column {
+                RecordingRow(closed.recordings.first(), Day.TODAY, state, events)
+                Box(Modifier.testTag("next-row")) {
+                    RecordingRow(closed.recordings[1], Day.TODAY, state, events)
+                }
+            }
+        }
+        // Measure the next row's movement, as seen when opening a player in the list.
+        fun nextRowTop() = compose.onNodeWithTag("next-row").getBoundsInRoot().top.value
+        fun after(ms: Long): Float {
+            Snapshot.sendApplyNotifications()
+            compose.mainClock.advanceTimeBy(ms)
+            return nextRowTop()
+        }
+        val small = nextRowTop()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("Olivia Bennett").performClick()
+            assertEquals("$look opening starts at the compact height", small, after(16), 0.5f)
+            val opening = after(80)
+            val large = after(600)
+            assertTrue("$look opening: $small < $opening < $large", opening > small && opening < large)
+            compose.onNodeWithContentDescription("Collapse player").performClick()
+            assertEquals("$look closing starts at the expanded height", large, after(16), 0.5f)
+            val closing = after(80)
+            assertTrue("$look closing: $large > $closing > $small", closing < large && closing > small)
+            assertEquals(small, after(600), 0.5f)
+            compose.onAllNodesWithContentDescription("Playback speed").assertCountEquals(0)
+
+            // Switching mid-expansion must leave only the new player interactive.
+            compose.onNodeWithText("Olivia Bennett").performClick()
+            after(96)
+            compose.onNodeWithText("Marcus Chen").performClick()
+            after(64)
+            compose.onAllNodesWithContentDescription("Playback speed").assertCountEquals(1)
+            assertEquals(small, after(600), 0.5f)
+            compose.onNodeWithContentDescription("Collapse player").assertIsDisplayed()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun playerFoldsInMemo() = playerFold(Look.MEMO)
+    @Test fun playerFoldsInDeck() = playerFold(Look.DECK)
+    @Test fun playerFoldsInMultitrack() = playerFold(Look.MULTITRACK)
 
     @Test fun memosPlayingRowKeepsItsPhoto() = thePlayingRowKeepsItsPhoto(Look.MEMO)
 
