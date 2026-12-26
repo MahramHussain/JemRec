@@ -1,6 +1,7 @@
 package com.jemcik.jemrec.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -41,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -55,13 +57,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jemcik.jemrec.DeepLink
+import com.jemcik.jemrec.R
+import com.jemcik.jemrec.answering.GreetingFile
 import com.jemcik.jemrec.calls.CallLogLookup
 import com.jemcik.jemrec.capture.CaptureDaemon
 import com.jemcik.jemrec.recordings.RecordingLibrary
 import com.jemcik.jemrec.setup.SetupStep
+import com.jemcik.jemrec.text.words
 import com.jemcik.jemrec.ui.theme.LocalLook
 import com.jemcik.jemrec.ui.theme.Look
 import kotlinx.coroutines.delay
@@ -96,15 +103,16 @@ fun MainScreen(vm: MainViewModel = viewModel()) {
         onPauseOrDispose { }
     }
 
-    // Out of sight, the scrubber is not driven and the fill-in stops; a
-    // recording plays on, under the system's media controls. Back in sight,
+    // Out of sight, the scrubber is not driven and the waveform fill-in stops;
+    // a recording plays on, under the system's media controls. Back in sight,
     // the screen shows what played on meanwhile. See Playback.hidden and
     // WaveformFill.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        vm.screenHidden()
-        vm.stopFillingIn()
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.screenHidden() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.screenShown() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.fillInWaveforms() }
+    }
 
     // Listening at the ear only while JemRec is in front: in a pocket, or
     // under a call's screen, the proximity sensor moves nothing (EarWatch).
@@ -204,9 +212,9 @@ fun MainScreen(vm: MainViewModel = viewModel()) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AppScaffold(state: UiState, vm: MainViewModel) {
-    // The call log and the contacts, asked for from four places - the
-    // Recordings tab's offer, the Calls tab, Settings and Whose calls -
-    // through one request, registered here above them all: the answer is
+    // The call log and the contacts, asked for from five places - the
+    // Recordings tab's offer, the Calls tab, Settings, Whose calls and the
+    // answering machine - through one request, registered here above them all: the answer is
     // read back from Android in each case (onCallLogResult).
     val callLogPermission = rememberPermissionRequest { vm.onCallLogResult() }
     val askForCallLog = { callLogPermission.launch(CallLogLookup.PERMISSIONS) }
@@ -219,14 +227,39 @@ internal fun AppScaffold(state: UiState, vm: MainViewModel) {
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> if (uri != null) vm.onFolderChosen(uri) }
-    val pickFolder: (android.net.Uri?) -> Unit = { start -> folderPicker.launch(start) }
+    // Each picker is another app's, and a phone may have it missing or
+    // switched off: Android throws then, and the tap ended JemRec.
+    val choose: (Int, () -> Unit) -> Unit = { noApp, open ->
+        try {
+            open()
+        } catch (_: ActivityNotFoundException) {
+            vm.noAppToChoose(noApp)
+        }
+    }
+    val pickFolder: (android.net.Uri?) -> Unit = { start -> choose(R.string.pick_no_app_folder) { folderPicker.launch(start) } }
     // A notification's Choose again (DeepLink.Kind.CHOOSE_FOLDER).
     LaunchedEffect(vm) { vm.folderPickRequests.collect { start -> pickFolder(start) } }
     // And Whose calls' contact picker, for the same reason.
     val contactPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickContact(),
     ) { uri -> if (uri != null) vm.addRuleContact(uri) }
-    val pickContact = { contactPicker.launch(null) }
+    val pickContact = { choose(R.string.pick_no_app_contact) { contactPicker.launch(null) } }
+    // And the answering machine's, for a greeting from an audio file.
+    val greetingPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) vm.answer.useFile(uri) }
+    val pickGreeting = { choose(R.string.pick_no_app_file) { greetingPicker.launch(GreetingFile.TYPES) } }
+    // And Export or import settings' two. Opened with every type: a file
+    // sent through a messenger or a cloud can come back without its own, and
+    // Android's picker greys what does not match. What is in it decides.
+    val settingsSaver = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(SettingsFile.TYPE),
+    ) { uri -> if (uri != null) vm.settingsFile.export(uri) }
+    val settingsPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) vm.settingsFile.open(uri) }
+    val saveSettings = { choose(R.string.pick_no_app_place) { settingsSaver.launch(settingsFileName()) } }
+    val pickSettings = { choose(R.string.pick_no_app_file) { settingsPicker.launch(arrayOf("*/*")) } }
     // The record control's question, when turning off would leave JemRec
     // needing Wi-Fi it has not got (MainViewModel.toggleRecording). Here, not
     // in MainScreen, so the screen tests draw it as the app does.
@@ -409,13 +442,13 @@ internal fun AppScaffold(state: UiState, vm: MainViewModel) {
                 }
             } else if (ready && state.listUnread) {
                 // Nothing read yet - the window just opened, or made again
-                // after the process ended: no screen drawn from defaults it
+                // after the process ended: that, and no screen drawn from defaults it
                 // has not read - Recently deleted said "Nothing here", and
                 // Settings' rows read with the rest (the recorder, the folder,
                 // the earpiece) would show defaults - nor its place, brought
                 // back, laid out over them and lost. Home is the exception,
                 // above: its header is the app's state (reviews, 2026-11-18).
-                Box(Modifier.fillMaxSize().padding(padding))
+                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { StillReading() }
             } else if (inTrash) {
                 // A list too, with its own scroll, for the same reason.
                 TrashScreen(state, vm, modifier = Modifier.padding(padding))
@@ -444,8 +477,9 @@ internal fun AppScaffold(state: UiState, vm: MainViewModel) {
                             Screen.WHOSE_CALLS -> WhoseCallsScreen(state, vm, askForCallLog, pickContact)
                             Screen.MESSENGER_CALLS -> MessengerCallsScreen(state, vm)
                             Screen.DIAGNOSTICS -> DiagnosticsScreen(state, vm)
-                            Screen.ANSWERING_MACHINE -> AnsweringMachineScreen(state, vm)
+                            Screen.ANSWERING_MACHINE -> AnsweringMachineScreen(state, vm, askForCallLog, pickGreeting)
                             Screen.WHEN_OFF -> WhenOffScreen(state, vm)
+                            Screen.SETTINGS_FILE -> SettingsFileScreen(state, vm, askForCallLog, saveSettings, pickSettings, pickFolder)
                             else -> SettingsScreen(state, vm, askForCallLog, pickFolder)
                         }
                     }
@@ -509,14 +543,15 @@ internal fun AppHeader(state: UiState, vm: MainViewModel, panel: (@Composable ()
     }
     SettingsBar(
         title = when (state.screen) {
-            Screen.WHOSE_CALLS -> "Whose calls to record"
-            Screen.MESSENGER_CALLS -> "Messenger calls"
-            Screen.DIAGNOSTICS -> "Diagnostics"
-            Screen.ANSWERING_MACHINE -> "Answering machine"
-            Screen.TRASH -> "Recently deleted"
-            Screen.THEME -> "Theme"
-            Screen.WHEN_OFF -> "When JemRec is off"
-            else -> "Settings"
+            Screen.WHOSE_CALLS -> words(R.string.title_whose_calls)
+            Screen.MESSENGER_CALLS -> words(R.string.title_messenger_calls)
+            Screen.DIAGNOSTICS -> words(R.string.title_diagnostics)
+            Screen.ANSWERING_MACHINE -> words(R.string.title_answering_machine)
+            Screen.TRASH -> words(R.string.title_recently_deleted)
+            Screen.THEME -> words(R.string.title_theme)
+            Screen.WHEN_OFF -> words(R.string.title_when_off)
+            Screen.SETTINGS_FILE -> words(R.string.title_settings_file)
+            else -> words(R.string.title_settings)
         },
         busy = state.busy,
         onBack = { haptics.tap(); vm.back() },

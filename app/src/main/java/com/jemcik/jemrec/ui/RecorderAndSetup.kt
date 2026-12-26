@@ -2,6 +2,7 @@ package com.jemcik.jemrec.ui
 
 import android.app.Application
 import android.util.Log
+import com.jemcik.jemrec.R
 import com.jemcik.jemrec.adb.AdbTransport
 import com.jemcik.jemrec.capture.CaptureDaemon
 import com.jemcik.jemrec.capture.DebugNotificationCleaner
@@ -9,6 +10,7 @@ import com.jemcik.jemrec.recorder.DebugSwitchesOff
 import com.jemcik.jemrec.recorder.KeepPaired
 import com.jemcik.jemrec.recorder.NetworkRevive
 import com.jemcik.jemrec.recorder.OffMode
+import com.jemcik.jemrec.recorder.OffReminder
 import com.jemcik.jemrec.recorder.RecorderHealth
 import com.jemcik.jemrec.recorder.RecorderLifecycle
 import com.jemcik.jemrec.recorder.RecorderSwitch
@@ -18,9 +20,12 @@ import com.jemcik.jemrec.setup.PairingNotification
 import com.jemcik.jemrec.setup.Setup
 import com.jemcik.jemrec.setup.SetupStep
 import com.jemcik.jemrec.system.AutoStart
+import com.jemcik.jemrec.text.Words
+import com.jemcik.jemrec.text.words
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -37,19 +42,16 @@ import kotlin.coroutines.cancellation.CancellationException
  *  one that needs Wi-Fi there is none of will not come at all. */
 private const val RECORDER_ELSEWHERE_MS = 30_000L
 
-/** Why Start recorder did not start it, by the cause its revive left; null
- *  is no cause kept - JemRec off, or setup unfinished. */
-internal fun notStarted(cause: RecorderHealth.Problem?): String = when (cause) {
-    RecorderHealth.Problem.NEEDS_WIFI -> "it needs Wi-Fi for a few seconds, or Start without Wi-Fi's port"
-    RecorderHealth.Problem.NETWORK_NOT_ALLOWED -> "Android has not allowed Wireless debugging on this Wi-Fi"
-    RecorderHealth.Problem.CANNOT_CONNECT -> "JemRec cannot connect to Wireless debugging - the pairing may be gone"
-    RecorderHealth.Problem.CANNOT_START -> "it would not start on this network"
-    null -> "JemRec is off, or setup has not finished"
+/** A start that failed, and why, by the cause its revive left; null is no
+ *  cause kept - JemRec off, or setup unfinished. Start recorder's line, and
+ *  Set to No data transfer's when the recorder it needs would not start. */
+internal fun couldNotStart(cause: RecorderHealth.Problem?): String = when (cause) {
+    RecorderHealth.Problem.NEEDS_WIFI -> words(R.string.phone_not_started_wifi)
+    RecorderHealth.Problem.NETWORK_NOT_ALLOWED -> words(R.string.phone_not_started_network)
+    RecorderHealth.Problem.CANNOT_CONNECT -> words(R.string.phone_not_started_connect)
+    RecorderHealth.Problem.CANNOT_START -> words(R.string.phone_not_started_other)
+    null -> words(R.string.phone_not_started_off)
 }
-
-/** A start that failed, and why: Start recorder's line, and Set to No data
- *  transfer's when the recorder it needs would not start. */
-internal fun couldNotStart(cause: RecorderHealth.Problem?): String = "could not start the recorder: ${notStarted(cause)}"
 
 /**
  * Setup's steps and the recorder's state, from the screen: the setup check
@@ -83,7 +85,8 @@ internal class RecorderAndSetup(
         // last reading of the recorder is from before it went, and said
         // "Ready" six seconds before the recorder was back (the Honor,
         // 2026-10-26). A flip from this screen is handled by setEnabled.
-        if (on && !was) awaitRecorderStartedElsewhere()
+        // Not Start fresh's On, which starts nothing: setup comes first.
+        if (on && !was && Setup.isComplete(app)) awaitRecorderStartedElsewhere()
     }
 
     /** What went off with the switch, as it changes - from the tile too. */
@@ -229,7 +232,7 @@ internal class RecorderAndSetup(
             // or home stayed at Checking and the other screens blank until
             // the next return to the app (review, 2026-11-18). The failure
             // still goes on to be said (holdingBusy).
-            if (t !is CancellationException && state.value.listUnread) {
+            if (t !is CancellationException && (state.value.listUnread || state.value.recorderUnread)) {
                 try {
                     reading.now()
                 } catch (r: Throwable) {
@@ -241,7 +244,7 @@ internal class RecorderAndSetup(
         }
     }
 
-    private suspend fun checkSetup() {
+    private suspend fun checkSetup(): Unit = coroutineScope {
         // DELIBERATELY NOT BLANKING THE STEP.
         //
         // This set CHECKING first, so every return to the app replaced the card
@@ -261,7 +264,11 @@ internal class RecorderAndSetup(
         // Keep the daemon's recording mode in step with the app's settings, even
         // when the daemon was already up (so revive did not run). Cheap, and it
         // is how the daemon learns automatic vs ask-first after a plain reopen.
-        CaptureDaemon.pushMode(app)
+        // Beside the rest, not before it: seven questions, and a recorder
+        // that takes the connection and says nothing is waited for 1.5 to 10
+        // s at each - no list, no home even, until the last (1.19.2's review).
+        val keepPaired = KeepPaired.waiting(app) to KeepPaired.refused(app)
+        val told = launch { CaptureDaemon.pushMode(app) }
         val step = Setup.currentStep(app)
         val background = if (step == SetupStep.NEEDS_BACKGROUND_CHOICE) {
             withContext(Dispatchers.IO) { AutoStart.screen(app) }
@@ -292,7 +299,6 @@ internal class RecorderAndSetup(
         }
 
         if (step == SetupStep.FINISHING) finishSetupInternal()
-        reading.now()
 
         // THE SCREEN MUST NOT KEEP A READING IT ALREADY KNOWS IS BEING FIXED.
         //
@@ -305,10 +311,18 @@ internal class RecorderAndSetup(
         // "sometimes it says the recorder is not running" half of the app
         // starting inconsistently.
         //
-        // So bring it up here and say so while it happens.
-        if (step == SetupStep.READY && state.value.enabled && !state.value.daemonRunning) {
-            reviveInBackground()
+        // So bring it up here and say so while it happens - as the recorder's
+        // word is in, not once the lists are too: a large folder's take
+        // longer, and the red sentence stood meanwhile (1.19.2's review).
+        reading.now {
+            if (step == SetupStep.READY && state.value.enabled && !state.value.daemonRunning) {
+                reviveInBackground()
+            }
         }
+        told.join()
+        // A Keep JemRec paired that waited for a recorder goes with them, and
+        // may have been carried out, or refused, after the reading read it.
+        if (KeepPaired.waiting(app) to KeepPaired.refused(app) != keepPaired) reading.now()
     }
 
     /**
@@ -329,9 +343,9 @@ internal class RecorderAndSetup(
 
     private fun reviveIfDown(request: CaptureDaemon.Request) {
         val s = state.value
-        // Not before anything is read: daemonRunning is then its default,
-        // not the recorder's word (review, 2026-11-18).
-        if (s.step == SetupStep.READY && s.enabled && !s.daemonRunning && !s.listUnread) reviveInBackground(request)
+        // Not before the recorder is asked: daemonRunning is then its
+        // default, not the recorder's word (review, 2026-11-18).
+        if (s.step == SetupStep.READY && s.enabled && !s.daemonRunning && !s.recorderUnread) reviveInBackground(request)
     }
 
     private var pairingWatch: Job? = null
@@ -423,7 +437,7 @@ internal class RecorderAndSetup(
      */
     fun startPairingNotification() = actions.run(Action.PAIR_FROM_SHADE) {
         PairingNotification.show(app)
-        log.say("check your notifications - you can type the code there")
+        log.say(words(R.string.setup_log_check_notifications))
     }
 
     /**
@@ -467,12 +481,13 @@ internal class RecorderAndSetup(
     private suspend fun finishSetupInternal() {
         state.update { it.copy(step = SetupStep.FINISHING, finishFailed = null) }
         Setup.finish(app)
-            .onSuccess { log.say("recorder started") }
+            .onSuccess { log.say(words(R.string.setup_log_recorder_started)) }
             .onFailure {
-                log.say("could not finish setup: ${it.message}")
+                log.say(words(R.string.setup_log_not_finished, it.message.toString()))
                 // The step is FINISHING again, and its spinner says there is
                 // nothing left to do: with a Try again it is not a dead end.
-                state.update { s -> s.copy(finishFailed = it.message ?: "something went wrong") }
+                val why = (it as? Setup.Unfinished)?.why ?: { it.message ?: words(R.string.setup_finish_unknown) }
+                state.update { s -> s.copy(finishFailed = why) }
             }
         state.update { it.copy(step = Setup.currentStep(app)) }
     }
@@ -495,7 +510,7 @@ internal class RecorderAndSetup(
         if (CaptureDaemon.revive(app, request = CaptureDaemon.Request.USER)) {
             log.say("recorder running on 127.0.0.1:${CaptureDaemon.PORT}")
         } else {
-            log.say(couldNotStart(RecorderHealth.cause(app)))
+            log.say(Words.inEnglish { couldNotStart(RecorderHealth.cause(app)) })
         }
         reading.refresh()
     }
@@ -529,6 +544,12 @@ internal class RecorderAndSetup(
     fun setOffMode(mode: OffMode) {
         DebugSwitchesOff.setMode(app, mode)
         state.update { it.copy(offMode = mode) }
+    }
+
+    /** When JemRec is off, Remind me (OffReminder). */
+    fun setOffReminder(on: Boolean) {
+        OffReminder.setEnabled(app, on)
+        state.update { it.copy(offReminder = on) }
     }
 
     /**
@@ -632,7 +653,8 @@ internal class RecorderAndSetup(
         // The recorder follows in the process's own scope, as for the Quick
         // Settings tile (RecorderSwitch.turn), not in this screen's: closing
         // JemRec from Recents ends this screen's scope with the process
-        // alive - Back does not, since Android 12 - and an Off waiting there
+        // alive - as Back does from Android 14 for one the launcher did not
+        // open (RecorderSwitch.turnLater) - and an Off waiting there
         // for the screen to be free was lost with it, debugging never
         // switched off.
         // Turns queue there, each dropped if the switch has moved on - a
@@ -653,7 +675,7 @@ internal class RecorderAndSetup(
             } finally {
                 // Whatever happened: "Starting..." outranks "Ready" in the
                 // header, and left set it stays there with the recorder up -
-                // unless another start is still under way (startingEnded).
+                // unless another start is still under way (StartsUnderWay.end).
                 if (on) starts.end()
             }
         }
@@ -704,6 +726,7 @@ internal class RecorderAndSetup(
     fun setUsbDefaultNone() = actions.run(Action.USB_DEFAULT_NONE) {
         val outcome = com.jemcik.jemrec.system.UsbDefault.setNone(app)
         log.tell(com.jemcik.jemrec.system.UsbDefault.said(outcome, RecorderHealth.cause(app)))
+        if (outcome == com.jemcik.jemrec.system.UsbDefault.Outcome.SETTING) com.jemcik.jemrec.system.UsbDefault.settle(app)
         reading.now()
     }
 

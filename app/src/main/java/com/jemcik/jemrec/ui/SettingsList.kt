@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.jemcik.jemrec.R
+import com.jemcik.jemrec.text.words
 import com.jemcik.jemrec.ui.theme.LocalLook
 import com.jemcik.jemrec.ui.theme.Look
 import com.jemcik.jemrec.ui.theme.LookFonts
@@ -397,7 +399,7 @@ private fun LookSwitch(checked: Boolean, enabled: Boolean) {
             ) {
                 if (checked) Led(c.keyLed, size = 6.dp)
                 Text(
-                    if (checked) "ON" else "OFF",
+                    words(if (checked) R.string.settings_switch_on else R.string.settings_switch_off),
                     fontFamily = LookFonts.engraved,
                     fontSize = 13.sp,
                     color = if (checked) c.keyOnInk else c.keyOffInk,
@@ -423,7 +425,7 @@ private fun LookSwitch(checked: Boolean, enabled: Boolean) {
             ) {
                 Led(if (checked) c.ledOn else c.ledOff, size = 7.dp, glow = checked)
                 Text(
-                    if (checked) "ON" else "OFF",
+                    words(if (checked) R.string.settings_switch_on else R.string.settings_switch_off),
                     fontFamily = LookFonts.mono,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -666,10 +668,10 @@ internal fun <T> ChoiceDialog(
             }
         },
         confirmButton = action ?: {
-            TextButton(onClick = onDismiss) { Text(if (closeOnChoose) "Cancel" else "Done") }
+            TextButton(onClick = onDismiss) { Text(words(if (closeOnChoose) R.string.settings_cancel else R.string.settings_done)) }
         },
         dismissButton = if (action != null) {
-            { TextButton(onClick = onDismiss) { Text(if (closeOnChoose) "Cancel" else "Done") } }
+            { TextButton(onClick = onDismiss) { Text(words(if (closeOnChoose) R.string.settings_cancel else R.string.settings_done)) } }
         } else {
             null
         },
@@ -782,6 +784,15 @@ internal object SettingsIcons {
         "M12,7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5 5,-2.24 5,-5 -2.24,-5 -5,-5zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8z",
     )
 
+    /** Phone calls: Material's dialpad. */
+    val Dialpad = icon(
+        "Dialpad",
+        "M12,19c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z" +
+            listOf(1, 7, 13).joinToString("") { y ->
+                listOf(6, 12, 18).joinToString("") { x -> "M$x,${y}c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z" }
+            },
+    )
+
     /** Material's dashboard. */
     val Tile = icon("Tile", "M3,13h8V3H3v10zM3,21h8v-6H3v6zM13,21h8V11h-8v10zM13,3v6h8V3h-8z")
 
@@ -796,6 +807,21 @@ internal object SettingsIcons {
 
     // Material's Palette.
     val Palette = icon("Palette", "M12,3c-4.97,0 -9,4.03 -9,9s4.03,9 9,9c0.83,0 1.5,-0.67 1.5,-1.5 0,-0.39 -0.15,-0.74 -0.39,-1.01 -0.23,-0.26 -0.38,-0.61 -0.38,-0.99 0,-0.83 0.67,-1.5 1.5,-1.5L16,16c2.76,0 5,-2.24 5,-5 0,-4.42 -4.03,-8 -9,-8zM6.5,12c-0.83,0 -1.5,-0.67 -1.5,-1.5S5.67,9 6.5,9 8,9.67 8,10.5 7.33,12 6.5,12zM9.5,8C8.67,8 8,7.33 8,6.5S8.67,5 9.5,5s1.5,0.67 1.5,1.5S10.33,8 9.5,8zM14.5,8c-0.83,0 -1.5,-0.67 -1.5,-1.5S13.67,5 14.5,5s1.5,0.67 1.5,1.5S15.33,8 14.5,8zM17.5,12c-0.83,0 -1.5,-0.67 -1.5,-1.5S16.67,9 17.5,9s1.5,0.67 1.5,1.5 -0.67,1.5 -1.5,1.5z")
+
+    // Material's Language.
+    val Language = icon(
+        "Language",
+        "M11.99,2C6.47,2 2,6.48 2,12s4.47,10 9.99,10C17.52,22 22,17.52 22,12S17.52,2 11.99,2z" +
+            "M18.92,8h-2.95c-0.32,-1.25 -0.78,-2.45 -1.38,-3.56 1.84,0.63 3.37,1.91 4.33,3.56z" +
+            "M12,4.04c0.83,1.2 1.48,2.53 1.91,3.96h-3.82c0.43,-1.43 1.08,-2.76 1.91,-3.96z" +
+            "M4.26,14C4.1,13.36 4,12.69 4,12s0.1,-1.36 0.26,-2h3.38c-0.08,0.66 -0.14,1.32 -0.14,2 0,0.68 0.06,1.34 0.14,2L4.26,14z" +
+            "M5.08,16h2.95c0.32,1.25 0.78,2.45 1.38,3.56 -1.84,-0.63 -3.37,-1.9 -4.33,-3.56z" +
+            "M8.03,8L5.08,8c0.96,-1.66 2.49,-2.93 4.33,-3.56C8.81,5.55 8.35,6.75 8.03,8z" +
+            "M12,19.96c-0.83,-1.2 -1.48,-2.53 -1.91,-3.96h3.82c-0.43,1.43 -1.08,2.76 -1.91,3.96z" +
+            "M14.34,14L9.66,14c-0.09,-0.66 -0.16,-1.32 -0.16,-2 0,-0.68 0.07,-1.35 0.16,-2h4.68c0.09,0.65 0.16,1.32 0.16,2 0,0.68 -0.07,1.34 -0.16,2z" +
+            "M14.59,19.56c0.6,-1.11 1.06,-2.31 1.38,-3.56h2.95c-0.96,1.65 -2.49,2.93 -4.33,3.56z" +
+            "M16.36,14c0.08,-0.66 0.14,-1.32 0.14,-2 0,-0.68 -0.06,-1.34 -0.14,-2h3.38c0.16,0.64 0.26,1.31 0.26,2s-0.1,1.36 -0.26,2h-3.38z",
+    )
 
     /** Start without Wi-Fi: Material's Wifi Off. */
     val WifiOff = icon(
@@ -829,6 +855,27 @@ internal object SettingsIcons {
         "M19,19H5V5h7V3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7z" +
             "M14,3v2h3.59l-9.83,9.83 1.41,1.41L19,6.41V10h2V3h-7z",
     )
+
+    /** Use an audio file: Material's audio_file. */
+    val AudioFile = icon(
+        "AudioFile",
+        "M14,2H6C4.9,2 4.01,2.9 4.01,4L4,20c0,1.1 0.89,2 1.99,2H18c1.1,0 2,-0.9 2,-2V8L14,2z" +
+            "M16,13h-3v3.75c0,1.24 -1.01,2.25 -2.25,2.25S8.5,17.99 8.5,16.75c0,-1.24 1.01,-2.25 2.25,-2.25" +
+            "c0.46,0 0.89,0.14 1.25,0.38V11h4V13zM13,9V3.5L18.5,9H13z",
+    )
+
+    /** Beep after your greeting: Material's volume_up. */
+    val Sound = icon(
+        "Sound",
+        "M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02z" +
+            "M14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z",
+    )
+
+    /** Export or import settings, and its two rows: Material's import_export,
+     *  file_upload and file_download. */
+    val Transfer = icon("Transfer", "M9,3L5,6.99h3V14h2V6.99h3L9,3zM16,17.01V10h-2v7.01h-3L15,21l4,-3.99h-3z")
+    val Upload = icon("Upload", "M9,16h6v-6h4l-7,-7 -7,7h4v6zM5,18h14v2H5v-2z")
+    val Download = icon("Download", "M19,9h-4V3H9v6H5l7,7 7,-7zM5,18v2h14v-2H5z")
 
     val Mic = icon("Mic", "M12,14c1.66,0 2.99,-1.34 2.99,-3L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11L5,11c0,3.41 2.72,6.23 6,6.72L11,21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z")
 

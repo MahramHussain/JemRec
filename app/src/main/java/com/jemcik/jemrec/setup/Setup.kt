@@ -9,15 +9,20 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.edit
 import com.jemcik.jemrec.Prefs
+import com.jemcik.jemrec.R
 import com.jemcik.jemrec.adb.AdbIdentity
 import com.jemcik.jemrec.adb.AdbTransport
+import com.jemcik.jemrec.calls.CoverageHistory
+import com.jemcik.jemrec.calls.MissedCalls
 import com.jemcik.jemrec.capture.AudioAccess
 import com.jemcik.jemrec.capture.CaptureDaemon
 import com.jemcik.jemrec.capture.DebugNotificationCleaner
+import com.jemcik.jemrec.capture.PhoneCallsSetting
 import com.jemcik.jemrec.capture.RecordingMode
 import com.jemcik.jemrec.recorder.BackgroundKill
 import com.jemcik.jemrec.recorder.KeepPaired
 import com.jemcik.jemrec.recorder.NetworkRevive
+import com.jemcik.jemrec.recorder.OffReminder
 import com.jemcik.jemrec.recorder.RecorderLifecycle
 import com.jemcik.jemrec.recorder.RecorderSwitch
 import com.jemcik.jemrec.recordings.RecordingStore
@@ -26,6 +31,7 @@ import com.jemcik.jemrec.system.AutoStart
 import com.jemcik.jemrec.system.DeviceSkin
 import com.jemcik.jemrec.system.GlobalSettings
 import com.jemcik.jemrec.system.ShellGrant
+import com.jemcik.jemrec.text.words
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -245,8 +251,14 @@ object Setup {
             .getBoolean(KEY_COMPLETE, false)
 
     internal fun markComplete(context: Context) {
-        Prefs.of(context)
-            .edit { putBoolean(KEY_COMPLETE, true) }
+        val prefs = Prefs.of(context)
+        if (prefs.getBoolean(KEY_COMPLETE, false)) return
+        // Recording from here, as the switch and the mode say: Start fresh
+        // noted the setup undone for the Calls tab (resetSteps). Before the
+        // flag: a process ended between the two leaves setup to finish, and
+        // its next end notes it again - not set up with SETUP noted for good.
+        CoverageHistory.note(context)
+        prefs.edit { putBoolean(KEY_COMPLETE, true) }
     }
 
     /**
@@ -560,6 +572,31 @@ object Setup {
             return SetupStep.READY
         }
 
+        // A RECORDER THAT IS MERELY DOWN IS NOT AN UNCONFIGURED PHONE.
+        //
+        // The same rule as the switch above, for the same reason. Every check
+        // past the recorder's is about ADB, and ADB is deliberately turned off
+        // between calls - so a phone whose daemon happened to be down answered
+        // "needs Wireless debugging" and was shown step 2 of the setup wizard,
+        // days after setup finished. Reported as the app starting "very
+        // inconsistently": the home screen, a stopped recorder, or the wizard,
+        // decided by nothing but whether the daemon was up at that instant.
+        //
+        // Both facts are required. A keypair says pairing happened; the granted
+        // permission says setup FINISHED, since finish() is the only thing that
+        // grants it - and it is also exactly what revive() needs to re-arm
+        // Wireless debugging on its own. Being able to repair this without the
+        // user is what makes it not their problem. Bringing the daemon back is
+        // the keep-alive job's business, which recheckSetup() has already
+        // kicked, and the home screen says whether the recorder is running.
+        //
+        // And so before the recorder is asked: up or down, such a phone is
+        // READY, and a recorder that is down takes 2.4 s to be found so
+        // (DaemonLauncher.isRunningConfirmed). Asked first until 1.19.2, it held
+        // setup's checking card over the recordings for that long at every
+        // start without a recorder (issue #211).
+        if (world.hasIdentity() && world.isComplete()) return SetupStep.READY
+
         // THE RECORDER RUNNING IS WHAT "SET UP" MEANS. Asked before anything
         // about ADB, and that order is the whole point of the architecture.
         //
@@ -598,28 +635,6 @@ object Setup {
             world.retireDaemon()
         }
 
-        // A RECORDER THAT IS MERELY DOWN IS NOT AN UNCONFIGURED PHONE.
-        //
-        // The same rule as the switch above, for the same reason. Every check
-        // past this point is about ADB, and ADB is deliberately turned off
-        // between calls - so a phone whose daemon happened to be down answered
-        // "needs Wireless debugging" and was shown step 2 of the setup wizard,
-        // days after setup finished. Reported as the app starting "very
-        // inconsistently": the home screen, a stopped recorder, or the wizard,
-        // decided by nothing but whether the daemon was up at that instant.
-        //
-        // Both facts are required. A keypair says pairing happened; the granted
-        // permission says setup FINISHED, since finish() is the only thing that
-        // grants it - and it is also exactly what revive() needs to re-arm
-        // Wireless debugging on its own. Being able to repair this without the
-        // user is what makes it not their problem. Bringing the daemon back is
-        // the keep-alive job's business, which recheckSetup() has already
-        // kicked, and the home screen says whether the recorder is running.
-        if (world.hasIdentity() && world.isComplete()) {
-            Log.i(TAG, "setup: set up, recorder down - leaving it to the keep-alive")
-            return SetupStep.READY
-        }
-
         // Only worth attempting once Wireless debugging is on: adb over the
         // network has nothing to connect to otherwise, so trying just burns the
         // whole timeout. On the Developer-options step - Wireless debugging still
@@ -656,6 +671,10 @@ object Setup {
         return SetupStep.FINISHING
     }
 
+    /** Setup's last step not done, and [why], as the screen says it: to be
+     *  said in the language of whoever asks. */
+    class Unfinished(val why: () -> String) : IllegalStateException(why())
+
     /**
      * The automatic half: take the permission, then start the recorder.
      *
@@ -683,10 +702,7 @@ object Setup {
                 // blamed on a switch.
                 val ran = AdbTransport.exec(ShellGrant.grantCommand(pkg, PERMISSION)).getOrElse {
                     val why = it.message ?: it.javaClass.simpleName
-                    error(
-                        "JemRec lost its connection to this phone ($why). Check that Wireless " +
-                            "debugging is still on, then tap Try again.",
-                    )
+                    throw Unfinished { words(R.string.setup_finish_lost_connection, why, words(R.string.setup_try_again)) }
                 }
                 ran to AdbTransport.exec(ShellGrant.readBackCommand(pkg, PERMISSION)).getOrNull()
             }
@@ -697,7 +713,7 @@ object Setup {
                 val property = if (ShellGrant.actAsRefused) "true"
                 else AdbTransport.exec("getprop ${ShellGrant.MONITORING_PROPERTY}").getOrNull()
                 Log.i(TAG, "setup: ${ShellGrant.MONITORING_PROPERTY}=[${property?.trim()}]")
-                error(ShellGrant.advice(outcome, DeviceSkin.current(), ShellGrant.monitoring(property)))
+                throw Unfinished { ShellGrant.advice(outcome, DeviceSkin.current(), ShellGrant.monitoring(property)) }
             }
         }
 
@@ -887,10 +903,9 @@ object Setup {
 
         RecordingStore.clearTree(context)
         RecordingMode.set(context, RecordingMode.AUTOMATIC)
+        PhoneCallsSetting.set(context, true)
         // Setup asks again; until then the banner is back and nothing hides it.
         DebugNotificationCleaner.forget(context)
-        // Setup asks the background question again, so no old warning about it.
-        BackgroundKill.forget(context)
         // Nor what was said, or put away, of the Battery setting and of
         // notifications: set up again, they are said again (review, 2026-11-18).
         com.jemcik.jemrec.system.BatteryHealth.forgetAll(context)
@@ -902,6 +917,7 @@ object Setup {
         // When JemRec is off back to its default, and Developer options back
         // if it hid them: setup's second step goes there.
         RecorderLifecycle.forgetDebugging(context)
+        OffReminder.forget(context)
         // Or the very next launch reads a flag from the setup being undone.
         Prefs.of(context).edit {
             remove(KEY_COMPLETE)
@@ -909,6 +925,20 @@ object Setup {
             remove(GlobalSettings.KEY_USER_SAYS_ON)
             remove(KEY_BACKGROUND_ASKED)
         }
+        // On again, as a phone set up for the first time is: until 1.21,
+        // started fresh while off, JemRec came out of setup off, recording
+        // nothing and saying so only in its header. Once setup is undone, so
+        // that nothing takes this On for one to act on.
+        if (!RecorderSwitch.isOn(context)) RecorderSwitch.set(context, true)
+        // After it, as an On begins both anew, from now: setup asks the
+        // background question again, so no old warning about it, and a stop
+        // or a call during the setup that follows is no loss to report.
+        BackgroundKill.forget(context)
+        MissedCalls.forget(context)
+        // And nothing is recorded on purpose until setup is done: a call
+        // meanwhile reads "No recording" on the Calls tab, not "Not recorded"
+        // in red for a week. Not as an Off: see State.SETUP.
+        CoverageHistory.note(context, state = CoverageHistory.State.SETUP)
 
         if (hasSecureSettings(context) &&
             RecorderLifecycle.writeOutsideRevive(context, GlobalSettings.ADB_WIFI_ENABLED, false)

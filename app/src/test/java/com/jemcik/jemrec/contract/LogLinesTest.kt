@@ -1,5 +1,6 @@
 package com.jemcik.jemrec.contract
 
+import com.jemcik.jemrec.text.TextFiles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,9 +25,15 @@ import org.junit.Test
  */
 class LogLinesTest {
 
+    /** The code, and the English text it shows (res/values): the checks read
+     *  a few of Settings' lines too. */
+    private val written: String by lazy {
+        (listOf(Repo.sources) + TextFiles.english.shown).joinToString("\n")
+    }
+
     @Test
     fun everyLineTheChecksMatchIsStillWritten() {
-        val missing = matched().filter { it !in Repo.sources && it !in BUILT && it !in ANDROIDS }
+        val missing = matched().filter { it !in written && it !in BUILT && it !in ANDROIDS }
         assertTrue(
             "The emulator checks match text no source writes as it is, and BUILT does not say how it is built:\n" +
                 missing.joinToString("\n"),
@@ -34,9 +41,30 @@ class LogLinesTest {
         )
     }
 
+    /**
+     * A number with a decimal point, or a date, is written in a language
+     * named: with none, "%.1f" takes the phone's or JemRec's own, and "7.7s"
+     * was "7,7s" in Ukrainian, which the checks looking for the line missed
+     * (Android 12 emulator, 2026-12-23).
+     */
+    @Test
+    fun aNumberIsWrittenTheSameInEveryLanguage() {
+        val written = Regex("""%(?:\d+\\?\$)?[-+0-9.,]*[feEgGt][^"\n]*"[^"\n]*?\)?\s*\.format\(\s*([\w.]+)""")
+        assertEquals("7,7s", "%.1fs".format(java.util.Locale.forLanguageTag("uk"), 7.7))
+        assertEquals(listOf("seconds"), written.findAll("\"%d packets, %.1fs from %s\".format(seconds, 1)").map { it.groupValues[1] }.toList())
+        assertEquals(listOf("n"), written.findAll("(\"%.1fs of a call\").format(n)").map { it.groupValues[1] }.toList())
+        // A line written in two pieces is one.
+        val code = (Repo.app + "\n" + Repo.recorder).replace(Regex("\"\\s*\\+\\s*\""), "")
+        val found = written.findAll(code).toList()
+        assertTrue("Nothing found: the pattern is broken", found.size >= 5)
+        assertEquals(emptyList<String>(), found.filter { !it.groupValues[1].contains(Regex("Locale|locale")) }.map { it.value })
+        val java = Regex("""String\.format\(\s*"[^"\n]*%[-+0-9.,]*[feEgGt]""").findAll(code)
+        assertEquals("String.format with no Locale", emptyList<String>(), java.map { it.value }.toList())
+    }
+
     @Test
     fun everyPieceABuiltLineIsMadeOfIsStillInTheSources() {
-        val missing = BUILT.flatMap { (line, pieces) -> pieces.filter { it !in Repo.sources }.map { "$line <- $it" } }
+        val missing = BUILT.flatMap { (line, pieces) -> pieces.filter { it !in written }.map { "$line <- $it" } }
         assertTrue("A built line lost a piece:\n" + missing.joinToString("\n"), missing.isEmpty())
     }
 
@@ -169,6 +197,16 @@ class LogLinesTest {
             // ours (review r11c, L2).
             "Process:",
             "Timestamp:",
+            // The notification dump's heading of an app's own settings, read
+            // by the language check for the channels' names (channel_names,
+            // 1.25): Android's.
+            "AppSettings:",
+            // What the check's own probe says once it has set the phone's
+            // language (LanguageProbe, 1.25).
+            "the phone's language",
+            // Android's refusal of a moved folder, in the exception the app
+            // logs (folder_out_of_reach on 17, 1.19.2).
+            "Permission Denial: opening provider com.android.externalstorage",
             // The check's own stand-in for the user, while adbd is down
             // (USER_ON, off_after_call): its lines, not the app's.
             "never off",
@@ -296,10 +334,29 @@ class LogLinesTest {
                 "autoConnect: CONNECTED on" to listOf("\"autoConnect: \${attempt.line()}\"", "CONNECTED,", "append(\" on \")"),
                 // The debug op connect's answer, as the receiver logs it.
                 "diag[connect] connected" to listOf("\"diag[\$op] \$it\"", "{ \"connected\" }"),
+                // A notification's Play while a place did not answer: the
+                // link's kind, then the rest (folder_out_of_reach).
+                "link: PLAY for a recording not listed while a place did not answer; its notice kept" to listOf(
+                    "\"link: \${link.kind} for a recording not listed while a place did not answer; its notice kept\"",
+                    "PLAY, SHARE",
+                ),
+                // The recorder's delete of a file, by its name, and whether
+                // it went (Commands.java): what deleted_since_the_hold reads
+                // after the name. " -> true" was in the sources only by
+                // chance (1.19.1's review).
+                "-> true" to listOf("Ln.i(\"session: delete \" + name + \" -> \" + ok);"),
                 // Our wake lock's tag, as the power dump quotes it.
                 "'jemrec:ear'" to listOf("LOCK_TAG = \"jemrec:ear\""),
                 // The service says each audio mode it hears (modeChanged).
                 "monitor: audio mode 0" to listOf("\"monitor: audio mode \$mode\""),
+                // The after-call notice's Delete and Undo (AfterCall): how
+                // many it moved, and each restore's result by its name.
+                "moved to Recently deleted (1), Undo posted" to
+                    listOf("} moved to Recently deleted (\${pinned.size}), Undo posted\""),
+                "-> Deleted" to listOf(
+                    "\"aftercall: undo \${FileNames.forLog(recording.name)} -> \${result.said}\"",
+                    "Deleted -> \"Deleted\"",
+                ),
                 // The answer to a start's switch-off, after its fixed words
                 // (Commands; Wire.WIRELESS_SWITCHED_OFF).
                 "session: Wireless debugging off after a start - WIRELESS off" to listOf(
@@ -336,8 +393,8 @@ class LogLinesTest {
                 // someone else opened (PortChange.changePort).
                 "opening port" to listOf("\"revive: \${if (open) \"opening\" else \"closing\"} port \$port, adbd said \""),
                 // port_number_own and port_other_used: Settings' line names the
-                // port by its number (startWithoutWifiSummary, portName).
-                "Port 5555" to listOf("number?.let { \"Port \$it\" }"),
+                // port by its number (startWithoutWifiSummary).
+                "Port 5555" to listOf("Port %1\$s is open to any network"),
                 // session_proof: a connect on the classic door let go
                 // (AdbTransport.connect's check, ConnectOp's report), and the
                 // proof's own line with its time (AdbTransport.prove).
@@ -391,6 +448,25 @@ class LogLinesTest {
                 "session: recording mode = 0" to listOf(
                     "Ln.i(\"session: recording mode = \" + Calls.recordingMode);",
                     "static final int MODE_OFF = 0;",
+                ),
+                // settings_file (1.23): what an import told the recorder, and
+                // Ask first from it.
+                "changed, recorder: sent again:" to listOf(
+                    "changed, recorder: \${told?.let { it.words() ?: \"in step\" } ?: \"not reached\"}",
+                    "failed.isEmpty() -> \"sent again: \" + stale.joinToString { it.word }",
+                ),
+                "session: recording mode = 4" to listOf(
+                    "Ln.i(\"session: recording mode = \" + Calls.recordingMode);",
+                    "static final int MODE_ON_DEMAND_APPS = 4;",
+                ),
+                // phone_calls_off (1.24): the switch, as the recorder takes it.
+                "session: recording mode = 3" to listOf(
+                    "Ln.i(\"session: recording mode = \" + Calls.recordingMode);",
+                    "static final int MODE_AUTOMATIC_APPS = 3;",
+                ),
+                "session: recording mode = 1" to listOf(
+                    "Ln.i(\"session: recording mode = \" + Calls.recordingMode);",
+                    "static final int MODE_AUTOMATIC = 1;",
                 ),
                 "recording: quality 64 kbps from the app" to listOf(
                     "Ln.i(\"recording: quality \" + Quality.words(Quality.bitRate) + \" from the app\");",

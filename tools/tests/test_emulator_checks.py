@@ -85,6 +85,24 @@ except AttributeError:
         self.assertEqual(0, said.returncode, said.stderr)
 
 
+class RunAs(unittest.TestCase):
+    """Nothing is read or written with run-as: the checks run the shrunk
+    build, which is not debuggable, and run-as refuses it - the app's files
+    are reached as root (su, app_file). folder_out_of_reach used it in
+    1.19.1's first draft, and would have failed on every AVD."""
+
+    def test_no_command_uses_run_as(self):
+        with open(ec.__file__) as f:
+            tree = ast.parse(f.read())
+        docstrings = {id(node.body[0].value) for node in ast.walk(tree)
+                      if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body
+                      and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant)}
+        used = [f"line {node.lineno}" for node in ast.walk(tree)
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and "run-as" in node.value
+                and id(node) not in docstrings]
+        self.assertEqual([], used)
+
+
 class MissedNotice(unittest.TestCase):
     def test_the_notices_id_is_the_apps(self):
         # MissedCallNotice.idFor: 70000 and String.hashCode's low 16 bits.
@@ -1010,6 +1028,44 @@ class RadioRace(unittest.TestCase):
                  "11-29 12:34:13.259  1089  1252 D RILJ    : [0226]< GET_CURRENT_CALLS {} [PHONE0]"]
         self.assertIsNone(ec.radio_race(lines))
 
+    def test_a_dial_dropped_beside_the_race_is_named_first(self):
+        # Its call stays dialled out, which the race's repair neither ends
+        # nor reads a list after: the dial's repair, a boot, puts both right,
+        # and the try is said to have had it (1.19's lows, F2; 1.19.1's
+        # review).
+        kind, what = ec.radio_fault(fixture("radio-race-17.txt") + DialLost.LOST)
+        self.assertEqual(kind, "dial_lost")
+        self.assertIn("as it was dialled", what)
+        self.assertEqual(ec.radio_fault(fixture("radio-race-17.txt"))[0], "radio_race")
+        self.assertIsNone(ec.radio_fault(fixture("radio-plain-17.txt")))
+
+    def test_the_race_alone_is_put_right_on_the_same_boot(self):
+        # Its call cancelled on the console, the list read after it empty:
+        # no boot.
+        class TestOwn(Exception):
+            pass
+
+        class Keeper:
+            def since(self, mark=None):
+                if mark is not None:
+                    return {"radio": ["the list read again"], "logcat": []}
+                return {"radio": fixture("radio-race-17.txt"), "logcat": []}
+
+            def mark(self):
+                return 1
+        done = []
+
+        def boot(why):
+            raise TestOwn(why)
+        with unittest.mock.patch.object(ec, "KEEPER", Keeper()), \
+                unittest.mock.patch.object(ec, "boot_afresh", boot), \
+                unittest.mock.patch.object(ec, "phone_idle", lambda: True), \
+                unittest.mock.patch.object(ec, "cancel_rings_in", lambda: done.append("cancelled")), \
+                unittest.mock.patch.object(ec, "radio_lists_after", lambda mark: done.append(f"read after {mark}") or []), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(ec._repair("radio_race"))
+        self.assertEqual(done, ["cancelled", "read after 1"])
+
     def test_a_hang_up_that_drops_the_other_call(self):
         lines = ["11-29 12:35:12.800  1089  1185 D RILJ    : [0300]< GET_CURRENT_CALLS {[id=1,HOLDING,toa=129] [id=2,ACTIVE,toa=129] } [PHONE0]",
                  "11-29 12:35:12.826  1089  1185 D RILJ    : [0301]< HANGUP  [PHONE0]",
@@ -1019,6 +1075,77 @@ class RadioRace(unittest.TestCase):
         self.assertEqual(stamp, "11-29 12:35:12.826")
         self.assertEqual(kind, "hangup")
         self.assertIn("hung up", what)
+
+
+class DialLost(unittest.TestCase):
+    # framework_restart_own_call on the 16 AVD, 2026-12-17.
+    LOST = ["12-17 16:51:49.287 14532 14532 D RILJ    : [0139]> DIAL [PHONE0]",
+            "12-17 16:51:49.289 14532 14558 D RILJ    : [0139]< DIAL  [PHONE0]",
+            "12-17 16:51:50.134 14532 14532 D RILJ    : [0141]> GET_CURRENT_CALLS [PHONE0]",
+            "12-17 16:51:51.318 14532 15473 D RILJ    : [0141]< GET_CURRENT_CALLS {} [PHONE0]"]
+
+    def test_a_dial_whose_first_list_is_empty(self):
+        stamp, what = ec.dial_lost(self.LOST)
+        self.assertEqual(stamp, "12-17 16:51:49.289")
+        self.assertIn("as it was dialled", what)
+
+    def test_a_dial_listed_is_no_fault(self):
+        lines = [entry.replace("GET_CURRENT_CALLS {}", "GET_CURRENT_CALLS {[id=1,ACTIVE,toa=129,norm,mo,0] }")
+                 for entry in self.LOST]
+        self.assertIsNone(ec.dial_lost(lines))
+
+    def test_a_dial_hung_up_before_its_list_is_no_fault(self):
+        hangup = "12-17 16:51:50.000 14532 14532 D RILJ    : [0140]> HANGUP gsmIndex = 1 [PHONE0]"
+        self.assertIsNone(ec.dial_lost(self.LOST[:2] + [hangup] + self.LOST[2:]))
+
+    def test_a_dial_the_console_ended_is_no_fault(self):
+        told = "12-17 16:51:50.000 14532 14558 D RILJ    : [UNSL]< UNSOL_RESPONSE_CALL_STATE_CHANGED [PHONE0]"
+        self.assertIsNone(ec.dial_lost(self.LOST[:2] + [told] + self.LOST[2:]))
+
+    def test_a_list_asked_for_before_the_dial_is_not_its(self):
+        lines = [self.LOST[0], self.LOST[1],
+                 "12-17 16:51:51.318 14532 15473 D RILJ    : [0138]< GET_CURRENT_CALLS {} [PHONE0]"]
+        self.assertIsNone(ec.dial_lost(lines))
+
+    def test_a_dial_refused_is_not_a_call_dropped(self):
+        refused = "12-17 16:51:49.289 14532 14558 D RILJ    : [0139]< DIAL error 2 [PHONE0]"
+        self.assertIsNone(ec.dial_lost([self.LOST[0], refused] + self.LOST[2:]))
+
+    def test_a_list_from_a_phone_process_started_since_is_not_its(self):
+        # A restart of the phone process: its new RIL starts afresh.
+        restarted = "12-17 16:51:51.318 15999 16010 D RILJ    : [0141]< GET_CURRENT_CALLS {} [PHONE0]"
+        self.assertIsNone(ec.dial_lost(self.LOST[:3] + [restarted]))
+
+    def test_serials_counted_past_9999(self):
+        wrapped = [entry.replace("[0139]", "[9999]").replace("[0141]", "[0001]") for entry in self.LOST]
+        self.assertIsNotNone(ec.dial_lost(wrapped))
+        before = [entry.replace("[0139]", "[0002]").replace("[0141]", "[9998]") for entry in self.LOST]
+        self.assertIsNone(ec.dial_lost(before))
+
+    def test_an_answer_is_not_a_dial(self):
+        self.assertIsNone(ec.dial_lost([entry.replace("DIAL", "ANSWER") for entry in self.LOST]))
+
+    def test_named_as_the_emulators_fault_for_a_check_it_failed(self):
+        class Keeper:
+            data_answer = None
+
+            def since(self):
+                return {"radio": DialLost.LOST, "logcat": []}
+        saved = ec.KEEPER, ec.sh
+        ec.KEEPER, ec.sh = Keeper(), lambda command: ""  # no time read: no audio server crash named
+        try:
+            fault = ec._emulator_fault(AssertionError("the call the user placed was hung up"))
+            self.assertEqual(fault[0], "dial_lost")
+            self.assertIn("12-17 16:51:49.289", fault[1])
+        finally:
+            ec.KEEPER, ec.sh = saved
+
+    def test_a_dial_of_the_same_run_that_listed_its_call(self):
+        lines = ["12-17 16:12:18.401  1136  1268 D RILJ    : [0178]< DIAL  [PHONE0]",
+                 "12-17 16:12:20.398  1136  1339 D RILJ    : [0179]< GET_CURRENT_CALLS {[id=1,ACTIVE,toa=129,norm,mo,0,nonvoc,noevp,,cli=1,,1,audioQuality=0] } [PHONE0]",
+                 "12-17 16:12:27.177  1136  1136 D RILJ    : [0181]> HANGUP gsmIndex = 1 [PHONE0]",
+                 "12-17 16:12:27.193  1136  1307 D RILJ    : [0182]< GET_CURRENT_CALLS {} [PHONE0]"]
+        self.assertIsNone(ec.dial_lost(lines))
 
 
 class CallLists(unittest.TestCase):
@@ -1077,6 +1204,32 @@ class AudioServer(unittest.TestCase):
         self.assertEqual(ec.audioserver_patchtrack(lines, "11-29 17:00:10.000"), "11-29 16:59:53.697")
         self.assertIsNone(ec.audioserver_patchtrack(lines, "11-29 17:01:00.000"))
         self.assertIsNone(ec.audioserver_patchtrack(lines, "11-29 16:58:00.000"))
+
+
+class ScreenBeforeEachCheck(unittest.TestCase):
+    """JemRec comes back on the screen it was left on, even in a new process:
+    battery_restricted, run right after new_messengers, looked for home's
+    card on the Messenger calls screen (the 16 AVD, 2026-12-24)."""
+
+    def opened(self, check, previous):
+        said = []
+        with unittest.mock.patch.object(ec, "sh", said.append), \
+                unittest.mock.patch.object(ec, "set_prefs", lambda **_: None), \
+                unittest.mock.patch.object(ec, "start_recorder", lambda: said.append("the recorder")):
+            ec.order_prep(check, previous)
+        return said
+
+    def test_home_is_opened_anew_whatever_the_check_before_left(self):
+        said = self.opened(ec.battery_restricted, ec.new_messengers)
+        self.assertEqual([f"am start -W --activity-clear-task -n {ec.PKG}/.MainActivity"], said)
+
+    def test_nothing_left_on_a_fresh_boot(self):
+        self.assertEqual([], self.opened(ec.battery_restricted, None))
+
+    def test_before_the_steps_an_order_asks_for(self):
+        said = self.opened(ec.succession, ec.new_messengers)
+        self.assertIn("--activity-clear-task", said[0])
+        self.assertEqual("the recorder", said[1])
 
 
 class PassWithAFault(unittest.TestCase):
@@ -1160,7 +1313,7 @@ class PassWithAFault(unittest.TestCase):
             lines = self.windows[min(self.tries, len(self.windows) - 1)]
             return {"logcat": list(lines), "radio": []}
 
-    def _run(self, windows, left_up_after=(), failed=(), race_repair_ends_call=False):
+    def _run(self, windows, left_up_after=(), failed=(), race_repair_ends_call=False, booting=(), no_rerun=False):
         """app_call_not_listed passing every try but those numbered in
         [failed] (from 1), which fail as the radio race does; each try's
         logcat from [windows] (the last again past its end), a call left up
@@ -1188,7 +1341,7 @@ class PassWithAFault(unittest.TestCase):
             events.append(f"repair {kind}")
             if race_repair_ends_call and kind == "radio_race":
                 call["up"] = False  # as repair's hang-up of the race's call
-            return True
+            return kind not in booting  # [booting]: put right by a boot
 
         stubs = dict(
             emulator_gone=lambda: False, adb_answers=lambda *a, **k: True,
@@ -1206,8 +1359,16 @@ class PassWithAFault(unittest.TestCase):
             for name, stub in stubs.items():
                 stack.enter_context(unittest.mock.patch.object(ec, name, stub))
             stack.enter_context(contextlib.redirect_stdout(printed))
-            results = ec.run([app_call_not_listed])
+            real_tries = ec._tries
+
+            def tries(*args, **kwargs):
+                out = real_tries(*args, **kwargs)
+                self.booted_after = out[2]
+                return out
+            stack.enter_context(unittest.mock.patch.object(ec, "_tries", tries))
+            results = ec.run([app_call_not_listed], no_rerun=no_rerun)
             self.left_up = list(ec.LEFT_UP)
+        self.tries = results[0][1]
         return events, [t["status"] for t in results[0][1]], printed.getvalue()
 
     def test_a_call_left_up_by_a_pass_with_a_crash_fails_the_check(self):
@@ -1226,6 +1387,17 @@ class PassWithAFault(unittest.TestCase):
         self.assertEqual(statuses, ["EMU", "PASS"])
         self.assertEqual(self.left_up, [])
         self.assertIn(", in the same try: put right before the next)", printed)
+
+    def test_a_dial_dropped_in_a_pass_is_put_right_before_the_next(self):
+        # Its call stays in the modem, dialled out; left, it failed the next
+        # check (unlocking_start, 2026-12-17).
+        events, statuses, printed = self._run([DialLost.LOST, []])
+        self.assertEqual(events[:2], ["try", "repair dial_lost"])
+        self.assertEqual(statuses, ["PASS"])
+        # Its history row says so (1.19's lows, F3).
+        self.assertEqual(self.tries[-1]["fault"], "dial_lost")
+        self.assertIn("as it was dialled", printed)
+        self.assertIn(", in a check that passed: put right before the next)", printed)
 
     def test_a_call_left_up_by_a_failed_try_is_the_rerun_s_own(self):
         # A try that failed may leave its call: put right before the rerun,
@@ -1247,6 +1419,52 @@ class PassWithAFault(unittest.TestCase):
         events, statuses, printed = self._run([fixture("audioserver-call-end-17.txt")])
         self.assertEqual(events, ["try"])
         self.assertEqual(statuses, ["PASS"])
+
+    def test_a_dial_dropped_with_the_third_fault_boots_once(self):
+        # The dial's repair boots afresh: the third fault's boot after it
+        # was a second cold boot (1.19's lows, F4).
+        crash = fixture("audioserver-mid-call-17.txt")
+        events, statuses, printed = self._run([crash, crash, crash + DialLost.LOST, []], booting={"dial_lost"})
+        self.assertEqual(events, ["try", "repair audioserver_patchtrack", "try", "repair audioserver_patchtrack",
+                                  "try", "repair dial_lost", "try"])
+        self.assertEqual(statuses, ["EMU", "EMU", "EMU", "PASS"])
+
+    def test_a_dial_dropped_beside_a_race_in_a_pass_is_the_one_put_right(self):
+        # By a boot, which puts the race right too: the row says the dial
+        # (1.19.1's review; it said radio_race).
+        events, statuses, printed = self._run([fixture("radio-race-17.txt") + DialLost.LOST, []], booting={"dial_lost"})
+        self.assertEqual(events[:2], ["try", "repair dial_lost"])
+        self.assertNotIn("repair radio_race", events)
+        self.assertEqual(statuses, ["PASS"])
+        self.assertEqual(self.tries[-1]["fault"], "dial_lost")
+
+    def test_a_boot_that_put_a_pass_right_is_said_with_no_retry(self):
+        # --no-retry: no try after the fault, but the boot is the run's to
+        # know - the next check is on a fresh emulator (1.19.1's review).
+        crash = fixture("audioserver-mid-call-17.txt")
+        events, statuses, printed = self._run([crash + DialLost.LOST], booting={"dial_lost"}, no_rerun=True)
+        self.assertEqual(events, ["try", "repair dial_lost"])
+        self.assertEqual(statuses, ["EMU"])
+        self.assertTrue(self.booted_after)
+
+    def test_after_a_dial_dropped_boots_the_trys_own_fault_is_not_repaired(self):
+        crash = fixture("audioserver-mid-call-17.txt")
+        events, statuses, printed = self._run([crash + DialLost.LOST, []], booting={"dial_lost"})
+        self.assertEqual(events, ["try", "repair dial_lost", "try"])
+        self.assertEqual(statuses, ["EMU", "PASS"])
+        # Run again on that boot: the try after it is the last, and no boot
+        # came after it - a call it leaves is laid at its door (1.19.1's
+        # review, round 2).
+        self.assertFalse(self.booted_after)
+        # Its row names both: the crash, and the dial that boot put right.
+        self.assertEqual(self.tries[0]["fault"], "audioserver_patchtrack+dial_lost")
+        row = ec.history_row("s", "t", 37, "app_call_not_listed", self.tries, "changed").split("\t")
+        self.assertEqual((row[4], row[5], row[7]), ("EMU", "PASS", "audioserver_patchtrack+dial_lost"))
+
+    def test_a_crash_alone_is_named_alone(self):
+        events, statuses, printed = self._run([fixture("audioserver-mid-call-17.txt"), []])
+        self.assertEqual(statuses, ["EMU", "PASS"])
+        self.assertEqual(self.tries[0]["fault"], "audioserver_patchtrack")
 
     def test_the_fault_in_every_try_fails_it_at_last(self):
         events, statuses, printed = self._run([fixture("audioserver-mid-call-17.txt")])
@@ -2114,6 +2332,72 @@ class StartWithoutWifiOffInFile(unittest.TestCase):
                                               "close_left_open()", "am start -W")]
         self.assertEqual(at, sorted(at))
         self.assertEqual(source.count("close_left_open()"), 1)
+
+
+class StopForGood(unittest.TestCase):
+    """JemRec stopped until no process of it comes: a job Android had in
+    hand starts it again 17 to 150 ms after a stop (the full run of
+    2026-12-19). On a clock of its own."""
+
+    def _run(self, back_after, adb_from=0.0):
+        """The stops made, and how long after the last it returned. A process
+        comes [back_after](n) s after stop n, None: never. Until [adb_from]
+        adb gives nothing back, whatever is asked."""
+        now, stops = [0.0], []
+
+        def sh(command):
+            if command == f"am force-stop {ec.PKG}":
+                stops.append(now[0])
+                return ""
+            self.assertEqual(command, f"pidof {ec.PKG}; echo asked")
+            if now[0] < adb_from:
+                return ""
+            after = back_after(len(stops) - 1)
+            return ("4711\n" if after is not None and now[0] >= stops[-1] + after else "") + "asked\n"
+
+        def sleep(seconds):
+            now[0] += seconds
+        with unittest.mock.patch.object(ec, "sh", sh), \
+                unittest.mock.patch.object(ec.time, "monotonic", lambda: now[0]), \
+                unittest.mock.patch.object(ec.time, "sleep", sleep):
+            ec.stop_for_good()
+        return len(stops), now[0] - stops[-1]
+
+    def test_one_stop_is_enough_where_nothing_comes(self):
+        stops, quiet = self._run(lambda n: None)
+        self.assertEqual(stops, 1)
+        self.assertGreaterEqual(quiet, ec.STAYS_STOPPED_S)
+
+    def test_a_process_a_job_brought_is_stopped_too(self):
+        stops, quiet = self._run(lambda n: 0.1 if n == 0 else None)
+        self.assertEqual(stops, 2)
+        self.assertGreaterEqual(quiet, ec.STAYS_STOPPED_S)
+
+    def test_one_that_comes_after_every_stop_is_said(self):
+        with self.assertRaises(TimeoutError):
+            self._run(lambda n: 0.1)
+
+    def test_an_adb_that_does_not_answer_is_not_a_stopped_app(self):
+        with self.assertRaises(TimeoutError):
+            self._run(lambda n: None, adb_from=60.0)
+        # Back after 5 s: stopped again, and watched from there.
+        stops, quiet = self._run(lambda n: None, adb_from=5.0)
+        self.assertGreater(stops, 1)
+        self.assertGreaterEqual(quiet, ec.STAYS_STOPPED_S)
+
+    def test_wifi_back_reads_the_log_from_after_the_stop(self):
+        source = inspect.getsource(ec.wifi_back)
+        at = [source.index(step) for step in ("    stop_for_good()", "log_before = revive_log()", "wifi_on(False)",
+                                              "log_off = revive_log()", "wifi_on(True)", "in revive_since(log_off)")]
+        self.assertEqual(at, sorted(at))
+
+    def test_folder_of_many_forgets_the_lengths_with_no_jemrec_left(self):
+        source = inspect.getsource(ec.folder_of_many)
+        at = [source.index(step) for step in ("do cp ", "stop_for_good()", "jemrec_lengths.xml.bak", 'opened("first")',
+                                              'opened("second")', "touch -t", 'opened("one written")')]
+        self.assertEqual(at, sorted(at))
+        self.assertLess(source.index('opened("second")'), source.rindex("stop_for_good()"))
+        self.assertLess(source.rindex("stop_for_good()"), source.index("touch -t"))
 
 
 class DiskFill(unittest.TestCase):

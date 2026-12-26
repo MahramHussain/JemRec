@@ -9,6 +9,7 @@ import android.net.Uri
 import android.provider.Settings
 import com.google.common.util.concurrent.SettableFuture
 import com.jemcik.jemrec.DeepLink
+import com.jemcik.jemrec.capture.FakeRecorder
 import com.jemcik.jemrec.recordings.Recording
 import com.jemcik.jemrec.recordings.Recordings
 import com.jemcik.jemrec.recordings.Waveforms
@@ -16,6 +17,7 @@ import com.jemcik.jemrec.setup.SetupStep
 import com.jemcik.jemrec.ui.HomeTab
 import com.jemcik.jemrec.ui.RecordingsNarrowing
 import com.jemcik.jemrec.ui.Screen
+import com.jemcik.jemrec.ui.SettingsSpot
 import com.jemcik.jemrec.ui.UiState
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -32,6 +34,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -109,6 +113,26 @@ class DeepLinksTest : ScreenTest() {
         assertEquals(Fixtures.waveform(olivia.name.hashCode().toLong()), s.waveform)
         // Its row asked into view, which the list lets go once done.
         assertEquals(olivia.name, s.reveal)
+    }
+
+    /** Once its lists are in: the recorder found down takes 2.4 s more, and
+     *  the recording began to play, or the screen changed, over whatever the
+     *  user had started meanwhile (1.19.2's review). */
+    @Test fun aLinkDoesNotWaitForTheRecorder() {
+        Recordings.override = { listOf(olivia, marcus) }
+        val go = CountDownLatch(1)
+        FakeRecorder(app).use { recorder ->
+            recorder.stall = { go.await(20, TimeUnit.SECONDS) }
+            val vm = viewModel(elsewhere.copy(recorderUnread = true))
+            vm.open(DeepLink.Link(DeepLink.Kind.PLAY, olivia.name))
+            awaitMain("its row") { vm.state.value.playingName == olivia.name }
+            assertTrue("the recorder not heard from", vm.state.value.recorderUnread)
+            vm.open(DeepLink.Link(DeepLink.Kind.TRASH, null))
+            awaitMain("Recently deleted") { vm.state.value.screen == Screen.TRASH }
+            assertTrue(vm.state.value.recorderUnread)
+            go.countDown()
+            settle(vm)
+        }
     }
 
     /** One already playing is left playing: Play is not a pause. Reaching
@@ -342,9 +366,18 @@ class DeepLinksTest : ScreenTest() {
         vm.open(DeepLink.Link(DeepLink.Kind.SETTINGS, null))
         awaitMain("Settings") { vm.state.value.screen == Screen.SETTINGS }
         // Its row asked into view: Settings' top said nothing of it.
-        assertTrue(vm.state.value.revealBackground)
-        vm.backgroundRevealed()
-        assertFalse(vm.state.value.revealBackground)
+        assertEquals(SettingsSpot.BACKGROUND, vm.state.value.settingsSpot)
+        vm.spotShown()
+        assertNull(vm.state.value.settingsSpot)
+        settle(vm)
+    }
+
+    /** The tap on the notice an after-call Delete leaves: Recently deleted,
+     *  where the recording is, from wherever the app was. */
+    @Test fun theMovedNoticesTapOpensRecentlyDeleted() {
+        val vm = viewModel(UiState(step = SetupStep.READY))
+        vm.open(DeepLink.Link(DeepLink.Kind.TRASH, olivia.name))
+        awaitMain("Recently deleted") { vm.state.value.screen == Screen.TRASH }
         settle(vm)
     }
 

@@ -6,6 +6,7 @@ import com.jemcik.jemrec.calls.CallHistory.Kind
 import com.jemcik.jemrec.calls.CallHistory.Logged
 import com.jemcik.jemrec.calls.CallHistory.Status
 import com.jemcik.jemrec.calls.CoverageHistory.State
+import com.jemcik.jemrec.recordings.PlacesAnswered
 import com.jemcik.jemrec.recordings.Recording
 import com.jemcik.jemrec.recordings.RecordingStore
 import org.junit.Assert.assertEquals
@@ -38,7 +39,8 @@ class CallHistoryTest {
         history: List<Pair<Long, State>> = listOf(0L to State.AUTOMATIC),
         skipped: List<CallLedger.Recorded> = emptyList(),
         now: Long = t + minute,
-    ) = CallHistory.classify(calls, recordings, trashed, CallLedger.Ledger(ledger, emptySet(), skipped), history, now)
+        answered: PlacesAnswered = PlacesAnswered(),
+    ) = CallHistory.classify(calls, recordings, trashed, CallLedger.Ledger(ledger, emptySet(), skipped), history, now, answered = answered)
 
     @Test fun aRecordedCallPlays() {
         // Rang 20 s before it was answered and the recording began.
@@ -91,6 +93,44 @@ class CallHistoryTest {
         assertEquals(Status.DELETED, classify(listOf(call(t)), ledger = ledger).single().status)
     }
 
+    /** The same with a place that did not answer - a chosen folder lost,
+     *  MediaStore silent - noted before 1.19.1, with no place: the recording
+     *  may be there still, so it is out of reach, not deleted (1.19's lows,
+     *  E1). */
+    @Test fun aRecordingMissingWhileAPlaceDidNotAnswerIsOutOfReach() {
+        val ledger = listOf(CallLedger.Recorded(t + 5_000, true, 115))
+        assertEquals(Status.OUT_OF_REACH, classify(listOf(call(t)), ledger = ledger, answered = PlacesAnswered(folder = false)).single().status)
+    }
+
+    /** Noted with its place since 1.19.1: by that place's answer alone. One
+     *  saved in the standard folder, gone from it, is deleted while the
+     *  chosen folder is silent; one saved in the folder is out of reach. */
+    @Test fun aRecordingMissingIsReadByItsOwnPlace() {
+        val inStandard = listOf(CallLedger.Recorded(t + 5_000, true, 115, place = "media"))
+        val inApp = listOf(CallLedger.Recorded(t + 5_000, true, 115, place = "app"))
+        val folderSilent = PlacesAnswered(folder = false)
+        assertEquals(Status.DELETED, classify(listOf(call(t)), ledger = inStandard, answered = folderSilent).single().status)
+        assertEquals(Status.DELETED, classify(listOf(call(t)), ledger = inApp, answered = PlacesAnswered(folder = false, standard = false)).single().status)
+        assertEquals(Status.OUT_OF_REACH, classify(listOf(call(t)), ledger = inStandard, answered = PlacesAnswered(standard = false)).single().status)
+    }
+
+    /** Deleted for good by JemRec: deleted, whatever place answers now -
+     *  its folder no longer the one chosen (1.19.1's review, round 2). */
+    @Test fun aRecordingMarkedGoneIsDeletedWhereverItWas() {
+        val gone = listOf(CallLedger.Recorded(t + 5_000, true, 115, place = PlacesAnswered.GONE))
+        assertEquals(Status.DELETED, classify(listOf(call(t)), ledger = gone, answered = PlacesAnswered(folder = false, standard = false)).single().status)
+    }
+
+    /** A call in two parts, one where it may be still: not said deleted. */
+    @Test fun aCallWithAPartOutOfReachIsOutOfReach() {
+        val ledger = listOf(
+            CallLedger.Recorded(t + 5_000, true, 50, place = "media"),
+            CallLedger.Recorded(t + 60_000, true, 60, place = "media", callAt = t),
+            CallLedger.Recorded(t + 125_000, true, 60, place = null, callAt = t),
+        )
+        assertEquals(Status.OUT_OF_REACH, classify(listOf(call(t, seconds = 190)), ledger = ledger, answered = PlacesAnswered(folder = false)).single().status)
+    }
+
     @Test fun aCallWithNoCallAudioIsNotRecordedNotDeleted() {
         // Its notice said no call audio came through: "Not recorded", in
         // red, and run the self-test - never "Recording deleted" (1.16.1).
@@ -133,6 +173,73 @@ class CallHistoryTest {
         assertEquals(Status.NOT_RECORDED, at(t - 170_000))
         assertEquals(Status.RECORDING_OFF, at(t - 90_000))
         assertEquals(Status.ASK_FIRST, at(t))
+    }
+
+    /** Phone calls switched off (PhoneCallsSetting): neither missed nor off. */
+    @Test fun aCallWithPhoneCallsSwitchedOffSaysSo() {
+        // Rang for 30 s, then 120 s of talk, its row written as it ended.
+        fun status(vararg history: Pair<Long, State>, recordings: List<Recording> = emptyList(), kind: Kind = Kind.INCOMING) =
+            classify(
+                listOf(call(t, kind, seconds = 120, logged = t + 150_000)), recordings = recordings, history = history.toList(),
+            ).single().status
+        assertEquals(Status.PHONE_CALLS_OFF, status(0L to State.PHONE_CALLS_OFF))
+        // Switched on during it: the recorder decided at its start.
+        assertEquals(Status.PHONE_CALLS_OFF, status(0L to State.PHONE_CALLS_OFF, t + 60_000 to State.AUTOMATIC))
+        // Off while it rang, before a recording began - and in Ask first,
+        // which asked or not, as it says of itself.
+        assertEquals(Status.PHONE_CALLS_OFF, status(0L to State.AUTOMATIC, t + 5_000 to State.PHONE_CALLS_OFF))
+        assertEquals(Status.ASK_FIRST, status(0L to State.ASK_FIRST, t + 5_000 to State.PHONE_CALLS_OFF))
+        // Off during the talk: its recording goes on, so nothing kept is a
+        // loss. And a call out was dialled, and begun, before the switch.
+        assertEquals(Status.NOT_RECORDED, status(0L to State.AUTOMATIC, t + 40_000 to State.PHONE_CALLS_OFF))
+        assertEquals(Status.NOT_RECORDED, status(0L to State.AUTOMATIC, t + 5_000 to State.PHONE_CALLS_OFF, kind = Kind.OUTGOING))
+        // Off, then JemRec off: off is the last word.
+        assertEquals(Status.RECORDING_OFF, status(0L to State.AUTOMATIC, t + 5_000 to State.PHONE_CALLS_OFF, t + 6_000 to State.OFF))
+        // A recording under way as they were switched off is kept, and a
+        // message the machine took is one too.
+        assertEquals(
+            Status.RECORDED,
+            status(0L to State.AUTOMATIC, t + 60_000 to State.PHONE_CALLS_OFF, recordings = listOf(rec(t + 5_000))),
+        )
+    }
+
+    /** After Start fresh, until setup is done again: not owed, so not red,
+     *  and not switched off. Cut by it, the same, read at the call's end as
+     *  offAtEnd reads an off: a loss more than that slack before it stays
+     *  red, and a call begun off or in Ask first reads as that. */
+    @Test fun aCallWhileSetupWasUndoneHasNoRecordingInGrey() {
+        fun status(history: List<Pair<Long, State>>, logged: Long = 0L) =
+            classify(listOf(call(t, seconds = 120, logged = logged)), history = history).single().status
+        val end = t + 120_000
+        assertEquals(Status.NO_RECORDING, status(listOf(0L to State.AUTOMATIC, t - 60_000 to State.SETUP)))
+        // Cut by Start fresh, nothing kept: grey too.
+        assertEquals(Status.NO_RECORDING, status(listOf(0L to State.AUTOMATIC, t + 60_000 to State.SETUP)))
+        // No stamp: the log's end may be the ring's, so within the slack.
+        assertEquals(Status.NO_RECORDING, status(listOf(0L to State.AUTOMATIC, end + 5_000 to State.SETUP)))
+        // Cut, and still up when setup is done again: the recorder then
+        // joins it, so nothing kept is a loss, in red.
+        assertEquals(
+            Status.NOT_RECORDED,
+            status(listOf(0L to State.AUTOMATIC, t + 30_000 to State.AUTOMATIC, t + 30_001 to State.SETUP, t + 90_000 to State.AUTOMATIC)),
+        )
+        // Done after the call: a loss of JemRec's, in red.
+        assertEquals(Status.NOT_RECORDED, status(listOf(0L to State.AUTOMATIC, end + CallMatch.AFTER_MS + 1 to State.SETUP)))
+        // Stamped: its end is known, no slack.
+        assertEquals(Status.NOT_RECORDED, status(listOf(0L to State.AUTOMATIC, end + 1 to State.SETUP), logged = end))
+        // Switched off during it, then Start fresh: switched off, first.
+        // Start fresh while off notes the off again (the mode set, the
+        // switch still off), the on, then the setup undone.
+        fun freshWhileOff(at: Long) = listOf(at to State.OFF, at + 1 to State.AUTOMATIC, at + 2 to State.SETUP)
+        assertEquals(
+            Status.RECORDING_OFF,
+            status(listOf(0L to State.AUTOMATIC, t + 60_000 to State.OFF) + freshWhileOff(end + 5_000)),
+        )
+        // Begun off, or in Ask first, and cut by it: as it began.
+        assertEquals(Status.RECORDING_OFF, status(listOf(0L to State.OFF) + freshWhileOff(t + 60_000)))
+        assertEquals(
+            Status.ASK_FIRST,
+            status(listOf(0L to State.ASK_FIRST, t + 60_000 to State.AUTOMATIC, t + 60_001 to State.SETUP)),
+        )
     }
 
     /** Switched off during an automatic call and still off at its end, with
@@ -566,9 +673,9 @@ class CallHistoryTest {
         val history = "app/src/main/java/com/jemcik/jemrec/calls/CallHistory.kt"
         assertTrue(body(history, "suspend fun before(").contains("CallLogLookup.granted("))
         assertTrue("load asks again", "granted(" !in body(history, "suspend fun load("))
-        val reading = body("app/src/main/java/com/jemcik/jemrec/ui/Reading.kt", "suspend fun now()")
+        val reading = body("app/src/main/java/com/jemcik/jemrec/ui/Reading.kt", "private suspend fun phone(")
         assertTrue("the reading asks again", "CallLogLookup.granted(" !in reading)
-        assertTrue(reading.contains("before?.withLog == true"))
+        assertTrue(reading.contains("before.withLog"))
     }
 
     /** The recorder's name for a call's file begun at [at] (Calls.java). */

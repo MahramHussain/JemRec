@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.CallLog
 import android.util.Log
 import com.jemcik.jemrec.capture.CaptureDaemon
+import com.jemcik.jemrec.recordings.PlacesAnswered
 import com.jemcik.jemrec.recordings.Recording
 
 /**
@@ -24,7 +25,11 @@ import com.jemcik.jemrec.recordings.Recording
  *   - the user's rules on whose calls to record left it out (CallRules) -
  *     known for a week, from the same ledger;
  *   - it was too short to count (the missed-call check's own threshold);
- *   - recording was off, or in ask-first mode, at the time (CoverageHistory);
+ *   - recording was off, phone calls were switched off, or it was in
+ *     ask-first mode, at the time (CoverageHistory);
+ *   - made while setup was being done again after Start fresh, or begun
+ *     recording automatically and ended during that setup: "No recording",
+ *     in grey - the user's reset (CoverageHistory.State.SETUP, 1.21);
  *   - none of those, with recording on and automatic, within that week: NOT
  *     RECORDED, the one the user should worry about, said in the error
  *     colour. Older than the ledger, a recording deleted or a call left out
@@ -46,6 +51,14 @@ object CallHistory {
 
     enum class Status {
         RECORDED, IN_TRASH, DELETED, SKIPPED, TOO_SHORT, RECORDING_OFF, ASK_FIRST, NOT_RECORDED, NO_RECORDING,
+        /** Phone calls switched off in Settings (PhoneCallsSetting). */
+        PHONE_CALLS_OFF,
+        /** Recorded, and in neither list while the place it was saved in
+         *  did not answer - a chosen folder's access lost, a folder chosen
+         *  before, MediaStore silent: it may be there still, so not
+         *  "Recording deleted" (1.19.1). The ledger keeps that place since
+         *  1.19.1; an entry from before has none, and asks every place. */
+        OUT_OF_REACH,
         /** Recorded, and still on the recorder: not collected yet (a reboot
          *  off Wi-Fi, a wake that did not land). Not a failure. */
         PENDING,
@@ -152,7 +165,13 @@ object CallHistory {
     /** Every call the log holds, newest first, matched, with [before] read
      *  before [recordings] and [trashed] were (see [Before]). Blocking: call
      *  off the main thread. */
-    suspend fun load(context: Context, before: Before, recordings: List<Recording>, trashed: List<Recording>): List<Call> {
+    suspend fun load(
+        context: Context,
+        before: Before,
+        recordings: List<Recording>,
+        trashed: List<Recording>,
+        answered: PlacesAnswered = PlacesAnswered(),
+    ): List<Call> {
         override?.let { return it(context) }
         if (!before.withLog) return emptyList()
         CoverageHistory.start(context)
@@ -167,6 +186,7 @@ object CallHistory {
             history = CoverageHistory.read(context),
             now = System.currentTimeMillis(),
             pending = before.pending,
+            answered = answered,
         )
         // Names and photos from the contacts provider, one lookup per number.
         val contacts = mutableMapOf<String, CallLogLookup.Contact>()
@@ -200,6 +220,9 @@ object CallHistory {
         history: List<Pair<Long, CoverageHistory.State>>,
         now: Long,
         pending: List<CallLedger.Recorded> = emptyList(),
+        /** Which places answered the reading [recordings] and [trashed]
+         *  come from. */
+        answered: PlacesAnswered = PlacesAnswered(),
     ): List<Call> {
         val calls = logged.sortedByDescending { it.at }
         val connectable = calls.filter { it.offHook }
@@ -240,7 +263,13 @@ object CallHistory {
         val failedFor = accounted(ledger.greetingFailures)
         val testFor = accounted(ledger.testCalls)
         val skippedFor = accounted(ledger.skipped)
-        val deletedFor = accounted(ledger.recordings)
+        // A recording in no list is deleted where the place it was saved in
+        // answered; where it did not, or is a folder chosen before, it may
+        // be there still (1.19's lows, E1; 1.19.1's review). An entry from
+        // before 1.19.1 says no place: by every place.
+        val (reachable, unreachable) = ledger.recordings.partition { answered.answered(it.place) }
+        val deletedFor = accounted(reachable)
+        val outOfReachFor = accounted(unreachable)
         // Its notice said no call audio came through: "Not recorded" in
         // every mode - in Ask first, read by the mode alone, a call the user
         // chose to record read "Ask first, not recorded" (review round 2).
@@ -270,6 +299,9 @@ object CallHistory {
                 call in failedFor -> Status.GREETING_FAILED
                 call in testFor -> Status.TEST_CALL
                 call in skippedFor -> Status.SKIPPED
+                // Out of reach first: a call in parts with one part where
+                // it may be still is not said deleted.
+                call in outOfReachFor -> Status.OUT_OF_REACH
                 call in deletedFor -> Status.DELETED
                 call in switchedOffFor -> Status.RECORDING_OFF
                 call in noAudioFor -> Status.NOT_RECORDED
@@ -285,9 +317,22 @@ object CallHistory {
                 // recording is kept: one lost after reads red (the review of
                 // round 2's fixes). See offAtEnd for its end.
                 offAtEnd(history, call) -> Status.RECORDING_OFF
+                // Phone calls switched off while it rang: only one that
+                // would have recorded automatically, as asked first it says so.
+                CoverageHistory.stateAt(history, call.at) == CoverageHistory.State.AUTOMATIC &&
+                    phoneCallsOffAtAnswer(history, call) -> Status.PHONE_CALLS_OFF
+                // Begun automatic and cut by Start fresh, nothing kept: the
+                // user's reset, no loss of JemRec's to say in red. Begun off
+                // or in Ask first, it reads as that below.
+                CoverageHistory.stateAt(history, call.at) == CoverageHistory.State.AUTOMATIC &&
+                    undoneAtEnd(history, call) -> Status.NO_RECORDING
                 else -> when (CoverageHistory.stateAt(history, call.at)) {
                     CoverageHistory.State.OFF -> Status.RECORDING_OFF
                     CoverageHistory.State.ASK_FIRST -> Status.ASK_FIRST
+                    CoverageHistory.State.PHONE_CALLS_OFF -> Status.PHONE_CALLS_OFF
+                    // Set up again after Start fresh: nothing owed, nothing
+                    // switched off.
+                    CoverageHistory.State.SETUP -> Status.NO_RECORDING
                     // Only while the ledger still covers it: see above.
                     CoverageHistory.State.AUTOMATIC ->
                         if (call.at > now - CallLedger.KEEP_MS) Status.NOT_RECORDED else Status.NO_RECORDING
@@ -314,10 +359,26 @@ object CallHistory {
      *  - the alarm a user should see (the review of round 5). A drop made
      *  before 1.16.1 whose hang-up read the switch after the stamp reads
      *  red for the rest of its week. */
-    private fun offAtEnd(history: List<Pair<Long, CoverageHistory.State>>, call: Logged): Boolean {
-        val slack = if (CallMatch.stamped(call.at, call.seconds, call.logged)) 0L else CallMatch.AFTER_MS
-        return CoverageHistory.offAtEnd(history, CallMatch.endOf(call.at, call.seconds, call.logged), slack)
-    }
+    private fun offAtEnd(history: List<Pair<Long, CoverageHistory.State>>, call: Logged): Boolean =
+        CoverageHistory.offAtEnd(history, CallMatch.endOf(call.at, call.seconds, call.logged), slackOf(call))
+
+    /** Setup undone by Start fresh as [call] ended, by [offAtEnd]'s reading. */
+    private fun undoneAtEnd(history: List<Pair<Long, CoverageHistory.State>>, call: Logged): Boolean =
+        CoverageHistory.undoneAtEnd(history, CallMatch.endOf(call.at, call.seconds, call.logged), slackOf(call))
+
+    /** Phone calls switched off as the recorder went by the switch: at the
+     *  off-hook, which for a call in is its answer - its end less the log's
+     *  length - and for a call out its dialling, the log's own date. Not by
+     *  its end, as [offAtEnd]: switched off during the talk, the recording
+     *  goes on, so one with nothing kept is a loss and reads red. With no
+     *  stamp to end by the ring's length is not known, and it reads red too. */
+    private fun phoneCallsOffAtAnswer(history: List<Pair<Long, CoverageHistory.State>>, call: Logged): Boolean =
+        call.kind != Kind.OUTGOING && CoverageHistory.stateAt(
+            history, CallMatch.endOf(call.at, call.seconds, call.logged) - call.seconds * 1000L,
+        ) == CoverageHistory.State.PHONE_CALLS_OFF
+
+    private fun slackOf(call: Logged): Long =
+        if (CallMatch.stamped(call.at, call.seconds, call.logged)) 0L else CallMatch.AFTER_MS
 
     private fun query(context: Context): List<Logged> =
         CallLogRows.read(

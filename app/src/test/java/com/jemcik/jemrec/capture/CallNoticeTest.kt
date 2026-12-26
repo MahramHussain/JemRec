@@ -2,12 +2,15 @@ package com.jemcik.jemrec.capture
 
 import com.jemcik.jemrec.capture.CallNotice.Notice
 import com.jemcik.jemrec.capture.CallNotice.State
+import com.jemcik.jemrec.text.EnglishText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Rule
 import org.junit.Test
 
 /** What the call service's notification says, in its order of precedence. */
 class CallNoticeTest {
+    @get:Rule val english = EnglishText()
 
     private val idle = State(
         callUp = false, recording = false, notRecording = false, messageTicket = null,
@@ -56,6 +59,23 @@ class CallNoticeTest {
         assertEquals(message, CallNotice.of(idle.copy(messageTicket = "t", recording = true, stopped = CallNotice.Stopped.TRYING)))
         // Not recording at all, nothing stopped.
         assertEquals(call, CallNotice.of(idle.copy(callUp = true, stopped = CallNotice.Stopped.TRYING)))
+    }
+
+    /** Taken over from the answering machine with phone calls switched off:
+     *  the rest is not recorded, by the user's own setting. */
+    @Test fun aCallTakenOverWithPhoneCallsOffSaysWhyItIsNotRecorded() {
+        val off = idle.copy(callUp = true, phoneCallsOff = true)
+        assertEquals(Notice("Not recording this call", "Phone calls are off in Settings", false, null), CallNotice.of(off))
+        // A recording under way when they were switched off goes on, a Record
+        // on offer still records, and a message is being taken all the same.
+        assertEquals(recording, CallNotice.of(off.copy(recording = true)))
+        assertEquals("r", CallNotice.of(off.copy(recordTicket = "r")).recordTicket)
+        assertEquals(message, CallNotice.of(off.copy(messageTicket = "t")))
+        assertEquals(cable, CallNotice.of(off.copy(callUp = false, checkingRecorder = true)))
+        // A messenger's call, its app switched off since it began.
+        val messenger = idle.copy(callUp = true, messengerOff = true)
+        assertEquals(Notice("Not recording this call", "This app's calls are off in Settings", false, null), CallNotice.of(messenger))
+        assertEquals(recording, CallNotice.of(messenger.copy(recording = true)))
     }
 
     @Test fun aMessageOutranksARecordingWhichOutranksNotRecording() {

@@ -40,8 +40,8 @@ class HomeScreenshots : ScreenTest() {
     /** Home in [look], the answering machine on - so every header shows all
      *  four marks: the mode, answering, messengers (two of three apps on in
      *  the fixture) and auto-delete (90 days). */
-    private fun home(state: UiState, fontScale: Float = 1f, look: LookChoice = LookChoice()) {
-        val vm = viewModel(state, AnswerUi(enabled = true))
+    private fun home(state: UiState, fontScale: Float = 1f, look: LookChoice = LookChoice(), answering: Boolean = true) {
+        val vm = viewModel(state, AnswerUi(enabled = answering))
         show(fontScale, look) { AppScaffold(state, vm) }
     }
 
@@ -220,6 +220,62 @@ class HomeScreenshots : ScreenTest() {
         snap("home-start-again")
     }
 
+    // Phone calls off: each look says the messengers' are the only ones
+    // recorded, and Memo and Multitrack that none are.
+    private val messengersOnly = Fixtures.ready().copy(phoneCalls = false)
+    private val nothingOn = messengersOnly.copy(voipEnabled = emptySet())
+
+    // The answering machine alone: ready for messages, and no call recorded.
+    @Test fun messagesOnly() {
+        home(nothingOn)
+        snap("home-messages-only")
+    }
+
+    @Test fun deckMessagesOnly() {
+        home(nothingOn, look = deck)
+        snap("deck-messages-only")
+    }
+
+    @Test fun multitrackMessagesOnly() {
+        home(nothingOn, look = multitrack)
+        snap("multitrack-messages-only")
+    }
+
+    @Test fun phoneCallsOff() {
+        home(messengersOnly)
+        snap("home-phone-calls-off")
+    }
+
+    @Test fun phoneCallsOffLargeText() {
+        home(messengersOnly.copy(automatic = false), fontScale = 2f)
+        snap("home-phone-calls-off-large-text")
+    }
+
+    @Test fun deckPhoneCallsOff() {
+        home(messengersOnly, look = deck)
+        snap("deck-phone-calls-off")
+    }
+
+    @Test fun multitrackPhoneCallsOff() {
+        home(messengersOnly, look = multitrack)
+        snap("multitrack-phone-calls-off")
+    }
+
+    @Test fun allCallsOff() {
+        home(nothingOn, answering = false)
+        snap("home-all-calls-off")
+    }
+
+    @Test fun deckAllCallsOff() {
+        home(nothingOn, look = deck, answering = false)
+        snap("deck-all-calls-off")
+    }
+
+    @Test fun multitrackAllCallsOff() {
+        home(nothingOn, look = multitrack, answering = false)
+        snap("multitrack-all-calls-off")
+    }
+
     @Test fun wifiNotAllowed() {
         home(Fixtures.ready().copy(daemonRunning = false, networkNotAllowed = true))
         snap("home-allow-this-wifi")
@@ -238,6 +294,34 @@ class HomeScreenshots : ScreenTest() {
     @Test fun multitrackCalls() {
         home(Fixtures.ready().copy(homeTab = HomeTab.CALLS), look = multitrack)
         snap("multitrack-calls")
+    }
+
+    /** A recording in neither list while a place did not answer - a chosen
+     *  folder's access lost: out of reach, not deleted (1.19.1). Olivia's
+     *  call, at the top, in each look. */
+    private fun outOfReach(): UiState = Fixtures.ready().let { ready ->
+        ready.copy(
+            homeTab = HomeTab.CALLS,
+            placesAnswered = com.jemcik.jemrec.recordings.PlacesAnswered(folder = false),
+            calls = ready.calls.mapIndexed { i, call ->
+                if (i == 0) call.copy(recording = null, status = com.jemcik.jemrec.calls.CallHistory.Status.OUT_OF_REACH) else call
+            },
+        )
+    }
+
+    @Test fun callsOutOfReach() {
+        home(outOfReach())
+        snap("calls-out-of-reach")
+    }
+
+    @Test fun deckCallsOutOfReach() {
+        home(outOfReach(), look = deck)
+        snap("deck-calls-out-of-reach")
+    }
+
+    @Test fun multitrackCallsOutOfReach() {
+        home(outOfReach(), look = multitrack)
+        snap("multitrack-calls-out-of-reach")
     }
 
     /** The Calls tab's own chip on: the calls that were not recorded. */

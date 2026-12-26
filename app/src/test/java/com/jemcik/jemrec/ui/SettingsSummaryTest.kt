@@ -6,15 +6,18 @@ import com.jemcik.jemrec.calls.VoipApps
 import com.jemcik.jemrec.recorder.OffMode
 import com.jemcik.jemrec.recorder.asksFirst
 import com.jemcik.jemrec.recordings.FileNames
+import com.jemcik.jemrec.text.EnglishText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /** What Settings says a setting is set to: the summaries are the overview now,
  *  so a wrong one is a wrong answer at a glance. */
 class SettingsSummaryTest {
+    @get:Rule val english = EnglishText()
 
     private companion object {
         /** JemRec's own port number, as picked on one phone (StartWithoutWifi). */
@@ -55,6 +58,51 @@ class SettingsSummaryTest {
                 assertTrue(case, rulesWithoutPermission(state).startsWith(sentence))
                 assertEquals(case, "With Automatic recording on, this also decides which calls are recorded.", rulesFooter(state))
             }
+        }
+    }
+
+    /** With phone calls off too, whatever the mode. */
+    @Test fun withPhoneCallsOffTheyAreTheAnsweringMachinesAlone() {
+        for (automatic in listOf(true, false)) for (access in listOf(true, false)) {
+            val state = UiState(
+                automatic = automatic, phoneCalls = false, canReadCallLog = access, canReadContacts = access,
+                ruleContacts = Contacts.NONE, ruleOtherNumbers = false,
+            )
+            val case = "automatic $automatic, access $access"
+            assertEquals(case, "Not used for recording while Phone calls is off", rulesSummary(state).text)
+            assertFalse(case, rulesSummary(state).nothing)
+            val sentence = "Phone calls are not recorded, so for now this decides only whom the answering machine answers, if it is on."
+            assertEquals(case, sentence, rulesSentence(state).text)
+            assertTrue(case, rulesWithoutPermission(state).startsWith(sentence))
+            val both = if (automatic) "" else " and Automatic recording"
+            assertEquals(case, "With Phone calls$both on, this also decides which calls are recorded.", rulesFooter(state))
+            assertEquals(
+                case, "The answering machine should not answer these contacts",
+                rulesListLine(state.copy(ruleContacts = Contacts.ALL_BUT, ruleChosen = chosen("A"))),
+            )
+        }
+    }
+
+    /** Off, Phone calls' row says what is still recorded, and is red only
+     *  where nothing is - with the header (Marks.nothingOn). */
+    @Test fun phoneCallsRowSaysWhatIsStillRecorded() {
+        val app = VoipApps.KNOWN.first { it.pkg == "com.whatsapp" }
+        val off = UiState(phoneCalls = false, voipSupported = true, voipInstalled = listOf(app))
+        val on = off.copy(voipEnabled = setOf(app.pkg))
+        val set = on.copy(phoneCalls = true)
+        assertEquals("Recorded. Turn off if your phone records them itself", phoneCallsSummary(set, answering = false).text)
+        assertEquals("Asked about. Turn off if your phone records them itself", phoneCallsSummary(set.copy(automatic = false), answering = false).text)
+        assertEquals("Not recorded. Messenger calls still are", phoneCallsSummary(on, answering = true).text)
+        assertEquals("Not recorded. The answering machine still takes messages", phoneCallsSummary(off, answering = true).text)
+        val nothing = phoneCallsSummary(off, answering = false)
+        assertEquals("No call will be recorded", nothing.text)
+        assertTrue(nothing.nothing)
+        // Android 12 and 13 record no messenger's calls, one switched on or not.
+        assertTrue(phoneCallsSummary(on.copy(voipSupported = false), answering = false).nothing)
+        // Before the first reading, no messenger is known, and no alarm.
+        assertFalse(phoneCallsSummary(off.copy(listUnread = true), answering = false).nothing)
+        for (messengers in listOf(on, off)) for (answering in listOf(true, false)) {
+            assertEquals(marks(messengers, answering).nothingOn, phoneCallsSummary(messengers, answering).nothing)
         }
     }
 

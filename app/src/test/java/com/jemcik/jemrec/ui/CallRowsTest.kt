@@ -5,15 +5,18 @@ import com.jemcik.jemrec.calls.CallHistory
 import com.jemcik.jemrec.calls.CallHistory.Kind
 import com.jemcik.jemrec.calls.CallHistory.Status
 import com.jemcik.jemrec.recordings.Recording
+import com.jemcik.jemrec.text.EnglishText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito
 
 /** The Calls tab's rows: which calls are marked as nobody answering, and
  *  whose a recorded call's row is. */
 class CallRowsTest {
+    @get:Rule val english = EnglishText()
 
     private val uri: Uri = Mockito.mock(Uri::class.java)
 
@@ -44,6 +47,15 @@ class CallRowsTest {
         // The same file, to play, keep and share.
         assertEquals(a.name, shown.name)
         assertEquals(a.uri, shown.uri)
+    }
+
+    /** Missing while a place did not answer: out of reach, with no bin -
+     *  it may be there still (1.19.1). */
+    @Test fun aRecordingOutOfReachIsNotSaidToBeDeleted() {
+        assertEquals(
+            "3:12 · Recording out of reach",
+            outcomeWords(call(Kind.INCOMING).copy(seconds = 192, status = Status.OUT_OF_REACH)),
+        )
     }
 
     @Test fun timesAreInLatinDigitsInAnyLanguage() {

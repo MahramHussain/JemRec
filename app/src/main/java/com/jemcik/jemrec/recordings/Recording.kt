@@ -2,13 +2,13 @@ package com.jemcik.jemrec.recordings
 
 import android.content.Context
 import android.content.IntentSender
-import android.media.MediaMetadataRetriever
 import android.net.Uri
+import com.jemcik.jemrec.R
 import com.jemcik.jemrec.calls.VoipApps
 import com.jemcik.jemrec.minutesSeconds
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.jemcik.jemrec.text.Dates
+import com.jemcik.jemrec.text.Words
+import com.jemcik.jemrec.text.words
 
 /**
  * One recording, described the way a person would describe it.
@@ -126,6 +126,11 @@ data class Recording(
         }
 }
 
+/** A call in [app] with nobody named - "Viber call": a recording's headline
+ *  then, which a row looks for so as not to name the app twice. */
+internal fun appCall(app: String): String =
+    if (app == VoipApps.otherLabel) words(R.string.calls_app_call_other) else words(R.string.calls_app_call, app)
+
 /** The outcome of moving a whole list of them to the trash at once. */
 data class BulkDeleteResult(
     val deleted: Int,
@@ -135,6 +140,10 @@ data class BulkDeleteResult(
     val needsConsent: IntentSender?,
     /** The names that request is about. */
     val disputed: List<String> = emptyList(),
+    /** The recordings that request is about: a yes to deleting them for
+     *  good marks the calls of those gone since gone in the call ledger
+     *  (Trash.leftUnlessListed). */
+    val disputedRecordings: List<Recording> = emptyList(),
 )
 
 /**
@@ -152,6 +161,18 @@ sealed interface DeleteResult {
     data object Deleted : DeleteResult
     data class NeedsConsent(val request: IntentSender) : DeleteResult
     data class Failed(val error: Throwable) : DeleteResult
+
+    /** Its name for a log line, the same in every build. The class's
+     *  simpleName is not: "DeleteResult$Deleted" in the shrunk build, R8
+     *  having dropped the inner-class record it is read from, and "Deleted"
+     *  in the debug build (the 12 and 17 AVDs, 2026-12-17), and the
+     *  emulator checks read the line. */
+    val said: String
+        get() = when (this) {
+            Deleted -> "Deleted"
+            is NeedsConsent -> "NeedsConsent"
+            is Failed -> "Failed"
+        }
 }
 
 internal object Recordings {
@@ -208,53 +229,19 @@ internal object Recordings {
         )
     }
 
-    /** The same, for a source that does not know the duration: the file is
-     *  opened to ask. */
-    internal fun describe(
-        context: Context,
-        name: String,
-        uri: Uri,
-        sizeBytes: Long,
-        whenMillis: Long = 0L,
-    ) = describe(name, uri, sizeBytes, durationOf(context, uri), whenMillis)
-
     /** "Today 16:53" reads better than a date for the common case, which is a
-     *  call from the last few minutes. In Latin digits and English words in
-     *  any language, as the app's other times are (the looks' fonts have no
-     *  Arabic-Indic digits). */
-    internal fun whenLabel(millis: Long): String {
-        val stamp = Date(millis)
-        val day = SimpleDateFormat("yyyyMMdd", Locale.US)
-        val time = SimpleDateFormat("HH:mm", Locale.US).format(stamp)
-        return if (day.format(stamp) == day.format(Date())) {
-            "Today $time"
-        } else {
-            SimpleDateFormat("d MMM, HH:mm", Locale.US).format(stamp)
-        }
-    }
+     *  call from the last few minutes. */
+    internal fun whenLabel(millis: Long): String =
+        if (Dates.isToday(millis)) words(R.string.calls_when_today, Dates.time(millis)) else Dates.dayAndTime(millis)
 
     internal fun duration(millis: Long): String {
         if (millis <= 0) return "--:--"
         return minutesSeconds(millis / 1000)
     }
 
-    /** For sources that do not already know the duration, in milliseconds.
-     *  Opens the file, so callers must be off the main thread - and they are. */
-    private fun durationOf(context: Context, uri: Uri): Long = try {
-        MediaMetadataRetriever().use { retriever ->
-            retriever.setDataSource(context, uri)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull() ?: 0L
-        }
-    } catch (t: Throwable) {
-        // A recording whose duration cannot be read still plays, and is still
-        // worth listing: it shows "--:--" rather than being hidden.
-        0L
-    }
-
     private fun size(bytes: Long): String = when {
-        bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
-        bytes >= 1024 -> "%d KB".format(bytes / 1024)
-        else -> "$bytes B"
+        bytes >= 1024 * 1024 -> words(R.string.calls_size_mb, "%.1f".format(Words.locale, bytes / 1024.0 / 1024.0))
+        bytes >= 1024 -> words(R.string.calls_size_kb, "%d".format(Words.locale, bytes / 1024))
+        else -> words(R.string.calls_size_b, bytes)
     }
 }

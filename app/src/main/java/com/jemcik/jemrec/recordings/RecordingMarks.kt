@@ -378,7 +378,11 @@ internal object RecordingMarks {
         val seen = readNames(context)
         val names = recordings.map { it.name }.toSet()
         val unread = recordings.filter { it.name !in seen && it.parsedName != null }
-        val results = unread.map { it.name to RecordingTags.read(context, it) }
+        // Four at once: one after another, the first reading of 2,000 in a
+        // folder just chosen took 3.5 s of it (the OnePlus 13, 2026-12-18).
+        val read = arrayOfNulls<Result<RecordingTags.Facts?>>(unread.size)
+        sideBySide(unread.size) { read[it] = RecordingTags.read(context, unread[it]) }
+        val results = unread.mapIndexed { i, it -> it.name to read[i]!! }
         val found = results.mapNotNull { (name, result) -> result.getOrNull()?.let { name to it } }
         Keep.recover(context, names, found.filter { it.second.kept }.map { it.first })
         val failed = results.count { it.second.isFailure }
@@ -439,12 +443,12 @@ internal object RecordingMarks {
             // A messenger call is never in the call log: who it was comes
             // from its name, or from what was noted when it was saved, or it
             // is simply that app's call.
-            val messenger = recording.app?.let { app -> noted[recording.name] ?: "$app call" }
+            val messenger = recording.app?.let { app -> noted[recording.name] ?: appCall(app) }
             val label = if (recording.isBotim) {
                 overrides[recording.name] ?: sequenceOf(fromName?.caller, noted[recording.name])
                     .filterNotNull()
                     .firstOrNull { !VoipCallNotes.isBotimOngoingStatus(it) }
-                    ?: "BOTIM call"
+                    ?: appCall("BOTIM")
             } else {
                 caller?.label ?: fromName?.caller ?: fromName?.number ?: messenger
             }

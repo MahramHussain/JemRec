@@ -14,9 +14,11 @@ import com.jemcik.jemrec.recordings.FileNames
 import com.jemcik.jemrec.ui.AnswerUi
 import com.jemcik.jemrec.ui.AppScaffold
 import com.jemcik.jemrec.ui.Screen
+import com.jemcik.jemrec.ui.SettingsSpot
 import com.jemcik.jemrec.ui.UiState
 import com.jemcik.jemrec.ui.theme.Look
 import com.jemcik.jemrec.ui.theme.LookChoice
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -50,7 +52,7 @@ class SettingsScreenshots : ScreenTest() {
      *  restart" brought into view - asked once the row is laid out (review
      *  round 10). */
     @Test fun theBackgroundTapBringsItsRowIntoView() {
-        settings(Fixtures.ready().copy(autoStartLabel = "Auto-launch", revealBackground = true))
+        settings(Fixtures.ready().copy(autoStartLabel = "Auto-launch", settingsSpot = SettingsSpot.BACKGROUND))
         compose.waitForIdle()
         compose.onNodeWithText("Survive a restart").assertIsDisplayed()
     }
@@ -92,13 +94,13 @@ class SettingsScreenshots : ScreenTest() {
     // The rest of the app in the other looks: Material's own pieces in each
     // look's colours, as Settings will be drawn.
 
-    @Config(qualifiers = "+h2700dp")
+    @Config(qualifiers = "+h2900dp")
     @Test fun overviewDeck() {
         settings(Fixtures.ready(), look = LookChoice(Look.DECK))
         snap("settings-deck")
     }
 
-    @Config(qualifiers = "+h2700dp-night")
+    @Config(qualifiers = "+h2900dp-night")
     @Test fun overviewMultitrackDark() {
         settings(Fixtures.ready(), look = LookChoice(Look.MULTITRACK))
         snap("settings-multitrack-dark")
@@ -107,28 +109,28 @@ class SettingsScreenshots : ScreenTest() {
     // Each look in light and dark: Deck dark (the user's own) and
     // Multitrack light, beside Memo's two above and the two over these.
 
-    @Config(qualifiers = "+h2700dp-night")
+    @Config(qualifiers = "+h2900dp-night")
     @Test fun overviewDeckDark() {
         settings(Fixtures.ready(), look = LookChoice(Look.DECK))
         snap("settings-deck-dark")
     }
 
-    @Config(qualifiers = "+h2700dp")
+    @Config(qualifiers = "+h2900dp")
     @Test fun overviewMultitrack() {
         settings(Fixtures.ready(), look = LookChoice(Look.MULTITRACK))
         snap("settings-multitrack")
     }
 
-    // The whole overview, so the screen is taller than a phone's: 2700 dp
-    // since 1.13, when Phone calls in mono pushed Start fresh and About past
-    // 2400 (About was already cut there).
-    @Config(qualifiers = "+h2700dp")
+    // The whole overview, so the screen is taller than a phone's: 2900 dp
+    // since 1.25's Language row; 2700 from 1.13, when Phone calls in mono
+    // pushed Start fresh and About past 2400 (About was already cut there).
+    @Config(qualifiers = "+h2900dp")
     @Test fun overview() {
         settings(Fixtures.ready())
         snap("settings")
     }
 
-    @Config(qualifiers = "+h2700dp-night")
+    @Config(qualifiers = "+h2900dp-night")
     @Test fun overviewDark() {
         settings(Fixtures.ready())
         snap("settings-dark")
@@ -210,6 +212,31 @@ class SettingsScreenshots : ScreenTest() {
             ),
         )
         snap("whose-calls-ask-first")
+    }
+
+    /** Phone calls off with no messenger on and no answering machine: the row
+     *  is red, and the header's tap brings it into view. */
+    @Test fun phoneCallsOffWithNothingLeftToRecord() {
+        settings(Fixtures.ready().copy(phoneCalls = false, voipEnabled = emptySet(), settingsSpot = SettingsSpot.PHONE_CALLS))
+        compose.onNodeWithText("No call will be recorded").assertIsDisplayed()
+        snap("settings-phone-calls-off-nothing-left")
+    }
+
+    @Test fun phoneCallsOffWithMessengersOn() {
+        settings(Fixtures.ready().copy(phoneCalls = false))
+        compose.onNodeWithText("Not recorded. Messenger calls still are").assertIsDisplayed()
+        snap("settings-phone-calls-off")
+    }
+
+    /** The messengers' own row keeps its plain mark: "only" is the header's. */
+    @Test fun phoneCallsOffDeck() {
+        settings(Fixtures.ready().copy(phoneCalls = false), look = LookChoice(Look.DECK))
+        snap("settings-phone-calls-off-deck")
+    }
+
+    @Test fun phoneCallsOffMultitrack() {
+        settings(Fixtures.ready().copy(phoneCalls = false), look = LookChoice(Look.MULTITRACK))
+        snap("settings-phone-calls-off-multitrack")
     }
 
     @Test fun whoseCallsWithoutPermission() {
@@ -319,6 +346,8 @@ class SettingsScreenshots : ScreenTest() {
                 enabled = false,
                 offMode = OffMode.ALL_DEBUGGING_OFF,
                 debuggingOff = true,
+                // And the reminder switched off.
+                offReminder = false,
             ),
         )
         snap("when-off-while-off")
@@ -343,14 +372,14 @@ class SettingsScreenshots : ScreenTest() {
     // Start without Wi-Fi off, and port 5555 open all the same - a computer's
     // `adb tcpip`, or Tasker's ADB Wifi: the switch's line names it, as When
     // JemRec is off does. The whole overview, for the Debugging group.
-    @Config(qualifiers = "+h2700dp")
+    @Config(qualifiers = "+h2900dp")
     @Test fun portOpenedElsewhere() {
         settings(Fixtures.ready().copy(startWithoutWifi = false, portSet = true, portOurs = false, portNumber = 5555))
         snap("settings-port-opened-elsewhere")
     }
 
     // 1.11: switched on, JemRec's own port open, by its number.
-    @Config(qualifiers = "+h2700dp")
+    @Config(qualifiers = "+h2900dp")
     @Test fun portOwnOpen() {
         settings(Fixtures.ready().copy(startWithoutWifi = true, portSet = true, portOurs = true, portNumber = OWN_PORT, ownPort = OWN_PORT))
         snap("settings-port-own-open")
@@ -358,7 +387,7 @@ class SettingsScreenshots : ScreenTest() {
 
     // 1.11: switched on with Tasker's port open on its own number: used as it
     // is, and said whose it is.
-    @Config(qualifiers = "+h2700dp")
+    @Config(qualifiers = "+h2900dp")
     @Test fun portOtherUsed() {
         settings(Fixtures.ready().copy(startWithoutWifi = true, portSet = true, portOurs = false, portNumber = 6_000, ownPort = OWN_PORT))
         snap("settings-port-other-used")
@@ -367,13 +396,13 @@ class SettingsScreenshots : ScreenTest() {
     // The two lines said in red (startWithoutWifiFailed), drawn nowhere else
     // and never seen on a phone: switched on and adbd would not open the
     // port, or switched off and it would not close JemRec's own.
-    @Config(qualifiers = "+h2700dp")
+    @Config(qualifiers = "+h2900dp")
     @Test fun portNotOpened() {
         settings(Fixtures.ready().copy(startWithoutWifi = true, portSet = false, portFailed = true, ownPort = OWN_PORT))
         snap("settings-port-not-opened")
     }
 
-    @Config(qualifiers = "+h2700dp")
+    @Config(qualifiers = "+h2900dp")
     @Test fun portNotClosed() {
         settings(
             Fixtures.ready().copy(startWithoutWifi = false, portSet = true, portOurs = true, portCloseFailed = true, portNumber = OWN_PORT),
@@ -422,6 +451,16 @@ class SettingsScreenshots : ScreenTest() {
     @Test fun diagnosticsInMultitrack() {
         settings(Fixtures.ready().copy(screen = Screen.DIAGNOSTICS, daemonRunning = false), look = LookChoice(Look.MULTITRACK))
         snap("diagnostics-multitrack")
+    }
+
+    /** The answering machine's row at its longest - strangers at once, and
+     *  not tested yet - within three lines, as every row's words. */
+    @Test fun theAnsweringMachinesLongestWordsFit() {
+        val shown = Fixtures.ready().copy(screen = Screen.SETTINGS)
+        show { AppScaffold(shown, viewModel(shown, AnswerUi(enabled = true, greetingSeconds = 6.0, strangersAtOnce = true))) }
+        val words = "After 20 seconds, callers you don't know at once - not tested on this phone yet"
+        compose.onNodeWithText(words).performScrollTo()
+        assertTrue(summaryLines().toString(), summaryLines().single { it.first == words }.second <= 3)
     }
 
     @Test fun fileNamesDialog() {

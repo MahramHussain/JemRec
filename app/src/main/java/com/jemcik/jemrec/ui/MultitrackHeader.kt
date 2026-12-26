@@ -27,15 +27,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.jemcik.jemrec.R
+import com.jemcik.jemrec.text.words
 import com.jemcik.jemrec.ui.theme.LookFonts
 import com.jemcik.jemrec.ui.theme.MultitrackColors
 import com.jemcik.jemrec.ui.theme.multitrackColors
@@ -57,9 +59,9 @@ import com.jemcik.jemrec.ui.theme.multitrackColors
 internal fun MultitrackHeader(state: UiState, vm: MainViewModel, answering: Boolean, panel: (@Composable () -> Unit)? = null) {
     val c = multitrackColors()
     val haptics = LocalHapticFeedback.current
-    val status = recorderStatus(state)
     val marks = marks(state, answering)
-    val instruction = instruction(state)
+    val status = recorderStatus(state, marks)
+    val instruction = instruction(state, marks)
     val word = multitrackWord(status, instruction)
     val wordColor = when (status) {
         RecorderStatus.READY -> c.armed
@@ -145,14 +147,15 @@ internal fun MultitrackHeader(state: UiState, vm: MainViewModel, answering: Bool
 }
 
 private fun multiWords(instruction: Instruction): String = when (instruction) {
-    Instruction.SWITCH_ON -> "TAP THE BUTTON TO RECORD CALLS"
-    Instruction.SWITCH_ON_OVER_WIFI -> "DEBUGGING OFF · ON NEEDS WI-FI"
-    Instruction.ALLOW_WIFI -> "TAP TO ALLOW THIS WI-FI"
-    Instruction.JOIN_WIFI -> "JOIN ANY WI-FI · RESUMES ITSELF"
-    Instruction.PAIR_AGAIN -> "TAP TO PAIR AGAIN"
-    Instruction.START_AGAIN -> "TAP TO START IT AGAIN"
-    Instruction.TURN_ON_NOTIFICATIONS -> "TAP TO TURN ON NOTIFICATIONS"
-    Instruction.ALLOW_BACKGROUND -> "TAP TO ALLOW BACKGROUND USE"
+    Instruction.SWITCH_ON -> words(R.string.header_multi_switch_on)
+    Instruction.SWITCH_ON_OVER_WIFI -> words(R.string.header_multi_needs_wifi)
+    Instruction.ALLOW_WIFI -> words(R.string.header_multi_allow_wifi)
+    Instruction.JOIN_WIFI -> words(R.string.header_multi_join_wifi)
+    Instruction.PAIR_AGAIN -> words(R.string.header_multi_pair)
+    Instruction.START_AGAIN -> words(R.string.header_multi_start_again)
+    Instruction.TURN_ON_NOTIFICATIONS -> words(R.string.header_multi_notifications)
+    Instruction.ALLOW_BACKGROUND -> words(R.string.header_multi_battery)
+    Instruction.CHOOSE_CALLS -> words(R.string.header_multi_choose_calls)
 }
 
 /** The state in the editor's capitals: shrunk to fit one line, unless not
@@ -279,15 +282,20 @@ private fun MultiTabs(state: UiState, c: MultitrackColors, modifier: Modifier = 
 }
 
 /** Multitrack's word for the recorder: a lost link to it, in a studio's
- *  words - but Ask first unable to ask is no link lost, and only while the
+ *  words - but every call switched off, or Ask first unable to ask, is no
+ *  link lost, and only while the
  *  recorder is there is that what the header asks of the user
  *  ([Instruction.cannotAsk]: the notifications, or the Battery setting);
  *  with it down too, the link is
  *  what is lost, as Memo and Deck say (review, 2026-11-18). */
 internal fun multitrackWord(status: RecorderStatus, instruction: Instruction?): String = when (status) {
-    RecorderStatus.READY -> "ARMED"
-    RecorderStatus.STARTING -> "ARMING"
-    RecorderStatus.CHECKING -> "CHECKING"
-    RecorderStatus.OFF -> "DISARMED"
-    RecorderStatus.CANNOT -> if (instruction?.cannotAsk == true) "CAN'T ASK" else "NO LINK"
+    RecorderStatus.READY -> words(R.string.header_multi_ready)
+    RecorderStatus.STARTING -> words(R.string.header_multi_starting)
+    RecorderStatus.CHECKING -> words(R.string.header_multi_checking)
+    RecorderStatus.OFF -> words(R.string.header_multi_off)
+    RecorderStatus.CANNOT -> when {
+        instruction == Instruction.CHOOSE_CALLS -> words(R.string.header_multi_no_calls)
+        instruction?.cannotAsk == true -> words(R.string.header_multi_cannot_ask)
+        else -> words(R.string.header_multi_no_link)
+    }
 }

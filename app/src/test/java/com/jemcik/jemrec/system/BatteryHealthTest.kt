@@ -58,6 +58,8 @@ class BatteryHealthTest {
         assertTrue(BatteryHealth.dismissable(askFirst = false))
     }
 
+    @org.junit.After fun messengersUnasked() = com.jemcik.jemrec.ui.SettingsPhone.messengers(null)
+
     /** Lifted, the dismissal is forgotten: restricted again, it is said. */
     @Test fun restrictedAgainIsSaidAgain() {
         BatteryHealth.dismiss(app)
@@ -150,9 +152,32 @@ class BatteryHealthTest {
         assertEquals("calls it cannot ask about are not recorded", cost(true, false))
         assertEquals("every call is saved only when you open it", cost(false, true))
         assertEquals("some calls are saved only when you open it", cost(false, false))
+        // No call recorded: none missed, none saved late.
+        for (askFirst in listOf(true, false)) for (off in listOf(true, false)) {
+            val none = BatteryHealth.words(askFirst, off, recordsCalls = false)
+            assertTrue(none, "may stay stopped until you open JemRec. Allow its background use" in none)
+        }
         for (askFirst in listOf(true, false)) for (off in listOf(true, false)) {
             assertTrue(BatteryHealth.words(askFirst, off).contains("may stay stopped until you open JemRec"))
         }
+    }
+
+    /** Ask first with no call to ask about - phone calls off, no messenger
+     *  recorded - loses none to Restricted: it can be put away, and what it
+     *  says speaks of no call. A messenger recorded, it cannot. */
+    @Test fun askFirstWithNoCallToAskAboutCanPutItAway() {
+        com.jemcik.jemrec.capture.RecordingMode.set(app, com.jemcik.jemrec.capture.RecordingMode.ON_DEMAND)
+        BatteryHealth.dismiss(app)
+        assertTrue("phone calls asked about", BatteryHealth.notice(app, true))
+        com.jemcik.jemrec.capture.PhoneCallsSetting.set(app, false)
+        assertTrue("other words than those put away", BatteryHealth.notice(app, true))
+        BatteryHealth.dismiss(app)
+        assertFalse(BatteryHealth.notice(app, true))
+        com.jemcik.jemrec.ui.SettingsPhone.messengers(true)
+        com.jemcik.jemrec.calls.VoipApps.setEnabled(app, "com.whatsapp", true)
+        assertFalse("switched on, not installed", BatteryHealth.notice(app, true))
+        shadowOf(app.packageManager).installPackage(android.content.pm.PackageInfo().apply { packageName = "com.whatsapp" })
+        assertTrue("its calls asked about", BatteryHealth.notice(app, true))
     }
 
     /** A keep-alive run reads the setting: lifted - from the notification's
@@ -284,6 +309,24 @@ class BatteryHealthTest {
         assertTrue(told() == 0)
         BatteryHealth.tellIfRestricted(app)
         assertTrue("not said again at the next start", told() == 0)
+    }
+
+    /** Put away before 1.25, when what was kept was the English sentence:
+     *  still put away after the update, in any language. */
+    @Test fun notNowHoldsThroughTheUpdate() {
+        setUpAndOn()
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setBackgroundRestricted(true)
+        BatteryHealth.tellIfRestricted(app)
+        // 1.24's own sentence: the English said differently one day, this
+        // still is what a phone has kept.
+        val said = "Android does not let a Restricted app run in the background: a recorder that stops may stay stopped until " +
+            "you open JemRec, missing calls meanwhile, and some calls are saved only when you open it. " +
+            "Allow its background use on App info's battery page."
+        app.getSystemService(android.app.NotificationManager::class.java).cancelAll()
+        com.jemcik.jemrec.Prefs.of(app).edit().putString("battery_restricted_dismissed_words", said).commit()
+        assertFalse(BatteryHealth.notice(app, true))
+        org.robolectric.RuntimeEnvironment.setQualifiers("+uk-rUA")
+        assertFalse("in Ukrainian", BatteryHealth.notice(app, true))
     }
 
     /** Put away, then JemRec switched Off and On: not posted again - the

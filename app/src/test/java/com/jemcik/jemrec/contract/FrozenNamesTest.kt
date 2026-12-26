@@ -137,6 +137,7 @@ class FrozenNamesTest {
 
         val MAIN_COMPONENTS = setOf(
             ".JemRecApp",
+            ".LanguageReceiver",
             ".MainActivity",
             ".RecordPromptActivity",
             ".TurnOffQuestionActivity",
@@ -166,6 +167,7 @@ class FrozenNamesTest {
             "com.jemcik.jemrec.capture.RecorderKeepAlive",
             "com.jemcik.jemrec.capture.UsbDebuggingWatch",
             "com.jemcik.jemrec.capture.UsbStateWatch",
+            "com.jemcik.jemrec.recorder.OffReminderWork",
         )
     }
 }

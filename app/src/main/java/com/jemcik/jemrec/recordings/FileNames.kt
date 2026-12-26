@@ -87,7 +87,10 @@ object FileNames {
     val honorFolderUri: Uri get() = DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE, HONOR_FOLDER_ID)
 
     /** Whether recordings are going to [HONOR_FOLDER] now. */
-    fun inHonorFolder(context: Context): Boolean = RecordingStore.treeUri(context)
+    fun inHonorFolder(context: Context): Boolean = isHonorFolder(RecordingStore.treeUri(context))
+
+    /** Whether [tree], a folder chosen, is [HONOR_FOLDER]. */
+    fun isHonorFolder(tree: Uri?): Boolean = tree
         ?.let { runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull() }
         .equals(HONOR_FOLDER_ID, ignoreCase = true)
 
@@ -240,7 +243,7 @@ object FileNames {
      * access can read.
      */
     internal fun forLog(name: String): String =
-        parse(name)?.let { "%1\$tY%1\$tm%1\$td_%1\$tH%1\$tM%1\$tS".format(it.startedAt) } ?: "a recording"
+        parse(name)?.let { "%1\$tY%1\$tm%1\$td_%1\$tH%1\$tM%1\$tS".format(Locale.US, it.startedAt) } ?: "a recording"
 
     /** What a name says about its call. */
     internal data class Parsed(

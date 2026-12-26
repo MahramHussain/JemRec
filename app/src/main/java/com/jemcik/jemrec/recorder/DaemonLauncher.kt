@@ -9,9 +9,9 @@ import com.jemcik.jemrec.answering.AnsweringMachine
 import com.jemcik.jemrec.calls.CallTracking
 import com.jemcik.jemrec.calls.VoipApps
 import com.jemcik.jemrec.capture.CallMonitorService
-import com.jemcik.jemrec.hex
 import com.jemcik.jemrec.recordings.MonoCallsSetting
 import com.jemcik.jemrec.recordings.QualitySetting
+import com.jemcik.jemrec.sumOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.security.MessageDigest
 
 /**
  * Whether the recorder is up and the build this APK carries, and starting
@@ -56,6 +55,9 @@ object DaemonLauncher {
     // used to cost a working recorder.
     private const val PING_ATTEMPTS = 5
     private const val PING_RETRY_GAP_MS = 600L
+
+    /** The wait between two of them; the tests' own, shorter. */
+    internal var pingGapMs = PING_RETRY_GAP_MS
 
     /** Up to three seconds for a pkill-ed daemon to let go of the port. */
     private const val PORT_FREE_ATTEMPTS = 20
@@ -133,7 +135,7 @@ object DaemonLauncher {
     internal suspend fun probeConfirmed(context: Context): DaemonClient.Answer? {
         repeat(PING_ATTEMPTS) { attempt ->
             DaemonClient.probe(context)?.let { return it }
-            if (attempt < PING_ATTEMPTS - 1) delay(PING_RETRY_GAP_MS)
+            if (attempt < PING_ATTEMPTS - 1) delay(pingGapMs)
         }
         return null
     }
@@ -183,18 +185,8 @@ object DaemonLauncher {
     private var bundled: String? = null
 
     /** The build of the jar this APK carries, in the daemon's own terms. */
-    internal fun bundledBuild(context: Context): String = bundled ?: run {
-        val digest = MessageDigest.getInstance("SHA-256")
-        context.assets.open(ASSET).use { input ->
-            val buf = ByteArray(8192)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                digest.update(buf, 0, n)
-            }
-        }
-        hex(digest.digest().take(4)).also { bundled = it }
-    }
+    internal fun bundledBuild(context: Context): String =
+        bundled ?: context.assets.open(ASSET).use(::sumOf).also { bundled = it }
 
     /** Whether the daemon that gave [answer] runs the jar this APK carries.
      *  A daemon that cannot say its build is left alone rather than churned:

@@ -5,7 +5,9 @@ import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -13,6 +15,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.jemcik.jemrec.DeepLink
+import com.jemcik.jemrec.R
 import com.jemcik.jemrec.adb.AdbTransport
 import com.jemcik.jemrec.answering.Greeting
 import com.jemcik.jemrec.calls.CallRules
@@ -26,17 +29,21 @@ import com.jemcik.jemrec.playback.Output
 import com.jemcik.jemrec.playback.PlayThrough
 import com.jemcik.jemrec.recorder.BackgroundKill
 import com.jemcik.jemrec.recorder.OffMode
+import com.jemcik.jemrec.recorder.RecorderSwitch
 import com.jemcik.jemrec.recorder.SelfTest
 import com.jemcik.jemrec.recordings.FileNames
 import com.jemcik.jemrec.recordings.Recording
 import com.jemcik.jemrec.recordings.RecordingQuality
 import com.jemcik.jemrec.recordings.Trash
+import com.jemcik.jemrec.setup.Setup
 import com.jemcik.jemrec.system.AutoStart
+import com.jemcik.jemrec.text.Words
+import com.jemcik.jemrec.text.words
 import com.jemcik.jemrec.ui.theme.LightDark
 import com.jemcik.jemrec.ui.theme.Look
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,8 +54,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The app's one view model, for every screen: the state they draw (UiState),
@@ -93,7 +100,7 @@ class MainViewModel @JvmOverloads constructor(
 
     /** The one Android's factory makes, with the window's saved state - the
      *  constructor lifecycle's own R8 rules keep. */
-    constructor(app: Application, saved: SavedStateHandle) : this(app, UiState(listUnread = true, callsUnread = true), saved = saved)
+    constructor(app: Application, saved: SavedStateHandle) : this(app, UiState(listUnread = true, callsUnread = true, recorderUnread = true), saved = saved)
 
     // Whether messenger calls can work here is known at once (a cached
     // permission check): the Settings card must not show their switches'
@@ -103,7 +110,7 @@ class MainViewModel @JvmOverloads constructor(
 
     init {
         // The settings as saved, at once: preferences, quick enough here.
-        // The window's first reading takes seconds, and until it landed the
+        // The window's first reading can take seconds, and until it landed the
         // header drew the defaults - JemRec on, Every call - whatever was
         // chosen (review, 2026-11-18). For any view model made with nothing
         // read yet - Android's, and a test's that starts unread - the saved
@@ -184,6 +191,10 @@ class MainViewModel @JvmOverloads constructor(
     /** Setup's steps and the recorder's state, from the screen. */
     private val recorder = RecorderAndSetup(app, viewModelScope, _state, log, actions, reading, lookForAdb, portCloseAgainMs)
 
+    /** Export or import settings: its screen's rows and buttons. */
+    internal val settingsFile =
+        SettingsFileActions(app, _state, log, actions, reading, SettingsFile.Switches(app, settings, answer, recorder))
+
     /** The answer to something the user just did, for a snackbar where they are. */
     val notices: SharedFlow<String> = log.notices
 
@@ -213,8 +224,6 @@ class MainViewModel @JvmOverloads constructor(
     }
 
     fun refresh() = reading.refresh()
-
-    private suspend fun refreshNow() = reading.now()
 
     /**
      * Prove the recording chain end to end, without ringing anyone.
@@ -274,7 +283,10 @@ class MainViewModel @JvmOverloads constructor(
     }
 
     /** One step back: a screen reached from Settings returns to it. */
-    fun back() = _state.update { it.copy(screen = it.screen.up) }
+    fun back() {
+        if (_state.value.screen == Screen.SETTINGS_FILE) settingsFile.left()
+        _state.update { it.copy(screen = it.screen.up) }
+    }
 
     /** Switch tabs. Leaving Recordings ends a selection, which only means
      *  something there; arriving at Calls reads the call log. */
@@ -309,20 +321,32 @@ class MainViewModel @JvmOverloads constructor(
                 askingToTurnOff = false, shareChoice = null,
             )
         }
+        settingsFile.left()
         viewModelScope.launch {
             val app = getApplication<Application>()
             when (link.kind) {
                 DeepLink.Kind.PLAY, DeepLink.Kind.SHARE -> {
-                    refreshNow()
+                    reading.lists()
                     // Or under the name this version gave it as the list was
                     // read, its notification still on the old one
                     // (HonorRenames).
                     val recording = _state.value.recordings.firstOrNull { it.name == link.name }
                         ?: link.name?.let(FileNames::honorRenamed)?.let { renamed -> _state.value.recordings.firstOrNull { it.name == renamed } }
+                    if (recording == null && !_state.value.placesAnswered.answered(link.place)) {
+                        // Maybe in a place that did not answer - a chosen
+                        // folder's access lost: its notice and Share copy
+                        // stay, for when it answers again (1.19's lows, E1).
+                        // Its own place, which the link says: one place
+                        // silent kept every gone recording's notice up
+                        // (1.19.1's review).
+                        Log.i("JemRec", "link: ${link.kind} for a recording not listed while a place did not answer; its notice kept")
+                        tell(words(R.string.list_folder_unreachable))
+                        return@launch
+                    }
                     if (recording == null) {
                         // Gone by another way than JemRec's: a file manager's.
                         link.name?.let { Trash.left(app, it) }
-                        tell("that recording is no longer there")
+                        tell(words(R.string.list_recording_gone))
                         return@launch
                     }
                     // Its row has to be on screen for its player to be, so
@@ -399,7 +423,13 @@ class MainViewModel @JvmOverloads constructor(
                 // Troubleshooting opens the phone maker's screen and says why.
                 DeepLink.Kind.SETTINGS -> {
                     showScreen(Screen.SETTINGS)
-                    _state.update { it.copy(revealBackground = true) }
+                    _state.update { it.copy(settingsSpot = SettingsSpot.BACKGROUND) }
+                }
+                // The tap on the notice an after-call Delete left: Recently
+                // deleted, where the recording is, read afresh.
+                DeepLink.Kind.TRASH -> {
+                    reading.lists()
+                    showScreen(Screen.TRASH)
                 }
                 // "Recording saved elsewhere"'s Choose again: home, its card
                 // under the picker, and the picker at once.
@@ -413,26 +443,50 @@ class MainViewModel @JvmOverloads constructor(
                     _state.update { it.revealed() }
                     recorder.setUsbDefaultNone()
                 }
+                // "JemRec is still off"'s Turn on: home, and the header's own
+                // tap, so it says Starting and then what came of it. Not with
+                // JemRec on already, from the tile say, nor with setup to do
+                // again, where there is nothing to switch (as the tile).
+                DeepLink.Kind.TURN_ON -> {
+                    _state.update { it.revealed() }
+                    if (Setup.isComplete(app) && !RecorderSwitch.isOn(app)) recorder.setEnabled(true)
+                }
             }
         }
     }
 
-    /** Settings' background row is in view: asked once. */
-    fun backgroundRevealed() = _state.update { it.copy(revealBackground = false) }
+    /** Settings, at one of its rows. */
+    fun showSettingsAt(spot: SettingsSpot) = _state.update { it.copy(screen = Screen.SETTINGS, settingsSpot = spot) }
 
-    /** Settings, at Phone calls in mono: the switch the answering machine's
-     *  Messages row names. */
-    fun showMonoSwitch() = _state.update { it.copy(screen = Screen.SETTINGS, revealMono = true) }
+    /** Phone calls in mono: the switch the answering machine's Messages row
+     *  names. */
+    fun showMonoSwitch() = showSettingsAt(SettingsSpot.MONO)
 
-    /** Settings' Phone calls in mono is in view: asked once. */
-    fun monoRevealed() = _state.update { it.copy(revealMono = false) }
+    /** The row is in view, or Settings left: asked once. */
+    fun spotShown() = _state.update { it.copy(settingsSpot = null) }
 
-    /** The list's waveform fill-in stops with the screen (WaveformFill). */
-    fun stopFillingIn() = fill.stop()
+    /** The waveforms of the rows on screen worked out, for as long as this is
+     *  let run: while the screen is up (MainScreen; WaveformFill). */
+    suspend fun fillInWaveforms() = fill.whileShown()
+
+    /** The language the screen was last shown in: changed since, what was
+     *  said and kept in the old one goes. The rest is read again as it comes
+     *  forward (Reading). */
+    private var shownIn = Words.language
 
     /** The screen came forward: the pairing watched from now on, and the
      *  player shows what the session plays (Playback.shown). */
     fun screenShown() {
+        // The phone's languages too, whose menus the text names: with a
+        // language of JemRec's own, only Android's broadcast says they
+        // changed, and a maker's phone may hold one back.
+        Words.phoneChanged()
+        val now = Words.language
+        if (now != shownIn) {
+            shownIn = now
+            answer.languageChanged()
+            settingsFile.languageChanged()
+        }
         recorder.watchPairing()
         playback.shown()
     }
@@ -551,9 +605,13 @@ class MainViewModel @JvmOverloads constructor(
 
     fun onAudioAccessResult() = settings.onAudioAccessResult()
 
-    fun onCallLogResult() = settings.onCallLogResult()
+    fun onCallLogResult() {
+        settings.onCallLogResult()
+        settingsFile.permissionsAnswered()
+    }
 
     fun setAutomatic(automatic: Boolean) = settings.setAutomatic(automatic)
+    fun setPhoneCalls(on: Boolean) = settings.setPhoneCalls(on)
 
     fun setCallButton(on: Boolean) = settings.setCallButton(on)
 
@@ -595,6 +653,9 @@ class MainViewModel @JvmOverloads constructor(
             ?: FileNames.honorFolderUri.takeIf { state.value.fileNames == FileNames.Format.HONOR }
 
     fun onFolderChosen(uri: Uri) = settings.onFolderChosen(uri)
+
+    /** A picker Android found no app for: [text] says what was to be chosen. */
+    fun noAppToChoose(@StringRes text: Int) = tell(words(text))
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun onTileAddAnswer(result: Int) = settings.onTileAddAnswer(result)
@@ -640,6 +701,7 @@ class MainViewModel @JvmOverloads constructor(
     fun answerTurnOff(turnOff: Boolean) = recorder.answerTurnOff(turnOff)
 
     fun setOffMode(mode: OffMode) = recorder.setOffMode(mode)
+    fun setOffReminder(on: Boolean) = recorder.setOffReminder(on)
 
     fun setStartWithoutWifi(on: Boolean) = recorder.setStartWithoutWifi(on)
 

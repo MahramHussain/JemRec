@@ -2,14 +2,17 @@ package com.jemcik.jemrec.answering
 
 import com.jemcik.jemrec.answering.AnswerDiagnostics.Verdict
 import com.jemcik.jemrec.capture.CaptureDaemon
+import com.jemcik.jemrec.text.EnglishText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /** What the diagnostics make of the recorder's measurements. */
 class AnswerDiagnosticsTest {
+    @get:Rule val english = EnglishText()
 
     /** As the Honor answered stage one, 2026-10-22. */
     private val honor = CaptureDaemon.fields(
@@ -218,7 +221,7 @@ class AnswerDiagnosticsTest {
             AnswerDiagnostics.messagesProblem(mapOf("VoLTE" to msgs(stopped, "stereo")), emptySet(), monoNow = false),
         )
         assertEquals(
-            problem("Silent after the beep in the 2G test. If the caller spoke, switch off Phone calls in mono.", true),
+            problem("Silent after your greeting in the 2G test. If the caller spoke, switch off Phone calls in mono.", true),
             AnswerDiagnostics.messagesProblem(mapOf("2G" to msgs(none, "mono")), emptySet(), monoNow = true),
         )
         assertEquals(
@@ -226,7 +229,7 @@ class AnswerDiagnosticsTest {
             AnswerDiagnostics.messagesProblem(mapOf("VoLTE" to msgs(stopped, "stereo-refused")), emptySet(), monoNow = true),
         )
         assertEquals(
-            problem("Silent after the beep in the Wi-Fi Calling test. Phone calls in mono is not used for these calls.", false),
+            problem("Silent after your greeting in the Wi-Fi Calling test. Phone calls in mono is not used for these calls.", false),
             AnswerDiagnostics.messagesProblem(
                 mapOf("Wi-Fi Calling" to msgs(none, "stereo")), setOf("Wi-Fi Calling"), monoNow = false,
             ),
@@ -272,7 +275,7 @@ class AnswerDiagnosticsTest {
                 "VoLTE" to msgs(AnswerDiagnostics.MessageCheck.STOPPED, "stereo"),
             ),
         )
-        assertTrue(report, report.contains("Test call on 2G: WORKS; caller's side after the beep recorded (stereo)\n"))
+        assertTrue(report, report.contains("Test call on 2G: WORKS; caller's side after the greeting recorded (stereo)\n"))
         assertTrue(report, report.endsWith("Test call on VoLTE: INCONCLUSIVE; recording stopped (stereo)"))
     }
 

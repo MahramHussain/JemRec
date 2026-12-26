@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.job
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,10 +55,21 @@ class AnswerTestCallTest {
     @After fun closeAll() {
         scope.cancel()
         recorder.close()
-        // The one-arming flag is the process's: an arming a failed test left
-        // in flight would refuse the next test's. So is a take's mark.
-        eventually("no arming in flight") { !testArming.get() }
-        Greeting.letGoOfAnyTake()
+        try {
+            // The one-arming flag is the process's: an arming a failed test
+            // left in flight would refuse the next test's.
+            eventually("no arming in flight") { !testArming.get() }
+        } finally {
+            // The microphone's hold too, which a test leaves running: up to
+            // 31 s, into the classes after this one, where outlivingEnds
+            // finds it. Until none is left: a stop cut short as it asks
+            // begins a hold of its own.
+            eventually("nothing left past the screen") {
+                AnswerController.outliving.coroutineContext.job.run { cancelChildren(); children.all { it.isCompleted } }
+            }
+            // A take's mark is the process's too.
+            Greeting.letGoOfAnyTake()
+        }
     }
 
     private fun eventually(what: String, done: () -> Boolean) {
@@ -188,14 +201,14 @@ class AnswerTestCallTest {
     @Test fun theArmingCarriesTheTestsId() {
         assertNull(armedWith("TEST armed"))
         val armed = AnswerDiagnostics.pendingTest(context) as AnswerDiagnostics.PendingTest.Armed
-        val payload = recorder.heard.last { it.key == "XA" }.payload
-        assertEquals(armed.until, ByteBuffer.wrap(payload, payload.size - 8, 8).long)
+        assertEquals(armed.until, sentArming())
     }
 
-    /** The id the recorder was sent with the arming [key] heard last. */
+    /** The id the recorder was sent with the arming heard last: the eight
+     *  bytes before the beep's. */
     private fun sentArming(): Long {
         val payload = recorder.heard.last { it.key == "XA" }.payload
-        return ByteBuffer.wrap(payload, payload.size - 8, 8).long
+        return ByteBuffer.wrap(payload, payload.size - 9, 8).long
     }
 
     /** Sent, and no word back, from a recorder that names its results with
@@ -1166,13 +1179,16 @@ class AnswerTestCallTest {
         assertEquals("Nothing was heard. Hold the phone as for a call, and speak.", next.state.value.greetingProblem)
         next.readTakeEnding()
         assertEquals("said once", Greeting.takeEnding(), null)
+        // A sentence in the language JemRec had: gone with it.
+        next.languageChanged()
+        assertNull(next.state.value.greetingProblem)
     }
 
     /** A reload - one a screen closed since runs too, Delete all for good's
      *  reading outliving it - leaves a take's ending for the screen at the
      *  front, where it took it away to nowhere. */
     @Test fun aReloadLeavesATakesEndingForTheScreenInFront() {
-        Greeting.ended("Nothing was heard. Hold the phone as for a call, and speak.")
+        Greeting.ended { "Nothing was heard. Hold the phone as for a call, and speak." }
         val closed = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val gone = AnswerController(context, closed, { said += it })
         closed.cancel()

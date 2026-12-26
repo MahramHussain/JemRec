@@ -127,6 +127,43 @@ own, with the file written as above, and Dependabot closes them once main
 has them. Skipped, their checks count as passed: one is never merged as it
 is.
 
+**When Maven Central refuses.** Central limits how much one address may ask
+for and answers the rest with HTTP 429, and GitHub's machines share their
+addresses with everyone else's jobs. Between 2026-11-14 and 2026-12-23, 11
+of CI's runs stopped at Central, 9 of them on commits that changed no
+dependency; three logs say 429, and most of the others say what a refused
+first file gives (below). Those 9 had no need to ask: `setup-gradle`'s cleanup
+deleted from the cache the `.pom` and `.module` files, which verification
+needs and Gradle does not record as used
+([gradle/gradle#40278](https://github.com/gradle/gradle/issues/40278)), and
+the next run fetched them again. Hence `cache-cleanup: never` on every
+`setup-gradle` step, until the wrapper is at the Gradle that fixes it (9.10
+is planned to). Replaced library versions stay in the cache till then.
+
+Measured with `assembleRelease` on a Mac, against a local server that gives
+the same files and can answer 429 as Central (2026-12-23): 146 requests to
+Central after that cleanup, and the build failed when refused; none without
+it, and the build passed with Central refusing throughout.
+
+A commit that brings a new library version still downloads it in every job,
+and so does any job whose cache is gone, so either can still be refused. Two
+things to know then:
+
+- The log may not say 429. Refused the first file it asks for, Gradle says
+  only `Plugin [id: 'org.jetbrains.kotlin.plugin.compose', ...] was not found`.
+- Rerun the failed jobs once the run has ended (`gh run rerun <run>
+  --failed`): each gets another machine, and so most likely another address.
+  When it was main's run for a release, start that rerun first and then the
+  release run's the same way: its `checked` job waits for the build.
+
+Gradle itself tries a refused file three times over 3 s. Its settings for
+more, `org.gradle.internal.repository.max.tentatives` and
+`org.gradle.internal.repository.initial.backoff`, are left alone: refusals of
+6 to 15 minutes on one machine have been reported, and Sonatype, which runs
+Central, says that retrying harder makes it worse. The similar
+`org.gradle.internal.network.retry.*` are for publishing and change nothing
+here.
+
 The actions in `.github/workflows`, and in `.github/actions/android-sdk`, the
 JDK and SDK setup the build, CodeQL and release workflows share, are pinned to
 a commit, each with its tag beside it, as GitHub's hardening guide advises: a
@@ -135,7 +172,7 @@ both.
 
 ## Tests
 
-3840 JVM tests, no device needed - 2938 for the app, 890 for the daemon and
+4388 JVM tests, no device needed - 3417 for the app, 959 for the daemon and
 12 for the ADB client:
 
     ./gradlew test
@@ -266,10 +303,13 @@ a picker's answer is taken at once
 its session answers, Share, and the log (`PlaybackAndShareTest`); the four
 Allow buttons for the call log, the narrowing line, the search's focus and
 the list's next page and its place when the phone is turned
-(`ListScreensTest`). Two moments no reading reaches: a waveform fill-in's
-run ending, stood in for by a seam (`WaveformFillTest`), and the view
-model's own end, through a `ViewModelStore` as an activity ends it
-(`GreetingPreviewClosedTest`).
+(`ListScreensTest`). A reading's two halves, each on screen without the
+other - a recorder that keeps its answer, a list that takes its time
+(`ReadingTest`); the rows on screen asking for their waveforms, newest
+first (`WaveformFillTest`); and which files a reading opens for their
+lengths, by its own log line (`RecordingLengthsTest`). One moment no
+reading reaches: the view model's own end, through a `ViewModelStore` as an
+activity ends it (`GreetingPreviewClosedTest`).
 
 **The recorder's decisions and its protocol** (from 0.31, in
 `shellserver/tests`): when a call is recorded, asked about or left out, the
@@ -320,7 +360,7 @@ each AVD runs.
   changed. The licence texts in the app's assets are in the APK, and take
   the core.
 
-- **A change with no platform tag** (save, screens): its checks on the
+- **A change with no platform tag** (save, screens, language): its checks on the
   Android 12 and 17 AVDs, the oldest and the newest.
 - **A change with a platform tag** (call, answer, messenger, play, revive,
   debugging, ask, where the platform differs under the code): its checks in
@@ -480,7 +520,7 @@ The script's own decisions are tested off any emulator, in CI too:
 
     python3 -m unittest discover -s tools/tests
 
-Those 320 tests cover the picks it would have made for releases on main (1.10
+Those 349 tests cover the picks it would have made for releases on main (1.10
 on two AVDs, 1.13.1 in depth and breadth, 1.3 and 1.12 everything), nothing
 for a change that reaches neither the APK nor a check, 1.16.1's
 change to the runner taking every check, each check's code key moved by its
@@ -628,7 +668,9 @@ put right.
 
 Every check's tries are kept across runs (`~/.cache/jemrec/emulator-checks.tsv`,
 with the tree, the first try's seconds, its fault and its message's first
-line, the run's tier, and the last try's fault after a rerun; a
+line, the run's tier, and the last try's fault after a rerun; a try that
+passed but for one fault and had the radio's put right too names both,
+joined by "+" (1.19.1); a
 `--no-retry` run is not kept) - Android's guide:
 "keep track of and fix flaky tests". Three past "flakes" here were bugs
 (answer_during_voip on Android 12 failed 4 runs of 5, 0.24).
@@ -654,7 +696,10 @@ ends the run, every check reported:
   afresh. The two numbers are cancelled before every check too, and a race in
   a check that passed is put right before the next - in one that passed but
   for the audio server's crash too, before its rerun, where its call was
-  laid at the check's door (1.16.1's review round 2).
+  laid at the check's door (1.16.1's review round 2). A dial dropped in the
+  same try (below) is named before the race and put right as it is, by a
+  boot, which ends both: the race's repair neither ends a call dialled out
+  nor reads a list after one (1.19.1).
 - **The audio server's crash** (`audioserver_patchtrack`, the 17 image):
   SIGSEGV in `PatchTrack::getNextBuffer` as a call ends, Telecom giving up
   its audio focus - 25 times in 66 minutes of 1.13.1's run - or under it a
@@ -717,6 +762,29 @@ ends the run, every check reported:
   afresh, and mobile data connected within 60 s, or the run ends there.
   Airplane mode off and on, and the modem's data off and on, brought none
   back in that probe.
+- **A dial dropped** (`dial_lost`, the 16 image). A call dialled 7 s after
+  the phone process came back with the framework, in
+  `framework_restart_own_call` (2026-12-17): the DIAL answered at once,
+  and the list of calls read 2 s later - when 39 of the other 40 dials of
+  that run read their call ACTIVE - came back empty, with no hang-up asked
+  by anyone, and Android dropped the call. The recorder said it left the
+  call alone. The modem kept it: 3 minutes on, in the next check, it was
+  listed ACTIVE again ("Phantom call appeared"), and `unlocking_start`
+  failed with it - its call's part saved with no caller in the name, and
+  three more parts saved. Why the list was empty is not known: the HAL
+  waits for the modem's OK to a dial, unlike the race's answer, and the AT
+  channel was busy with the SIM's reads then (a SIM_IO took 1.7 s). 1 of
+  16 runs of that check on 16 in the history. The signature, in the radio
+  log: the first list of calls the same phone process asked for after a
+  DIAL answered without error is empty, with no hang-up and no call state
+  change from the modem before it. Ending a call the checks' way never
+  leaves that: the end key or Telecom's end on a call not listed yet sends
+  nothing to the radio, and the list then holds the call, a HANGUP after
+  it. The repair: the AVD booted afresh, as the console ends no call
+  dialled out - after a check that passed with one too, before the next,
+  as for the race. Found in a try with a race too, it is the one named in
+  the try's row - beside the fault, where the try passed but for one - and
+  put right, the boot ending the race's call as well (1.19.1).
 - **A save line lost** (`save_line_lost`): logcat never kept the app's line
   saying it wrote a recording, the line the checks read a save by. On the
   Android 16 AVD, 2026-11-30, in `battery_restricted`: the same thread's
@@ -854,8 +922,16 @@ yourself, left answered with no missed-call notification
 (`greeting_hangup_by_user`), the recorder killed mid-message and the message's
 call hung up by the call's own service, its file saved as a message and the
 mute given back by the recorder started again (`message_recorder_lost`), a caller
-the rules leave out left to ring, a phone
-call ringing over a messenger call left to ring (a stand-in call from
+the rules leave out left to ring, a stranger answered at once where that is
+chosen, once more with JemRec's process ended first, while a contact, a
+number the user has called, and a stranger with the call log taken back are
+given the usual five seconds - the app's decision and the recorder's timer
+read, the call then ended (`answer_strangers`, 1.20: it prints how long the
+phone rang), a call that rings as the user's own ends, and one as a message
+ends, each answered, and one that rings as a message ends picked up by hand,
+the microphone open in it, each call recorded on its own (`answer_after_call`,
+1.20; not a call that rings while another is up, which the emulator's modem
+never rings), a phone call ringing over a messenger call left to ring (a stand-in call from
 `shellserver/probe`, built by the script if need be), a caller left to ring
 in the day after an emergency call (the pause set as the call tracker sets it;
 no emergency number is dialled), in Ask first a call taken over: the
@@ -869,7 +945,18 @@ hang-up - Recorded, not saved yet, then Answering machine test, never Not
 recorded (1.16.1) - and a test call's greeting moved under it - the stand-in call
 taking communication mode over it, on Android 14 and later - stopped and
 played again on the call-screening route, and again on the call's voice path
-once the mode is back. Then another app's call through
+once the mode is back. Its greeting from an audio file (`greeting_file`, 1.22;
+its files are made by `ffmpeg`, which the Mac needs): an
+MP3 chosen in Android's own picker, JemRec's process ended under it, is the
+greeting whole - each of its two notes as long and as high as in the file - and
+is played whole into a call; a text file named .mp3 is refused, and the picker
+left with Back changes nothing; with the beep switched off on the screen, a
+call's greeting is shorter by the beep alone and its message is kept; a
+greeting exactly as long as the recorder's is sent to it by JemRec's next look
+if it was missed, and not again by the one after, and reaches a recorder that was
+stopped as it was chosen; and nine
+kinds of file (MP3, WAV in 16, 24 bits and floats, Opus, Vorbis, AAC, FLAC, 8 to
+96 kHz) are read whole. Then another app's call through
 Telecom, as Google Meet's are (a stand-in call of the debug build's own): left
 alone, a contact's phone call rung in over it recorded on its own and ended
 where it was hung up, and the stand-in's row in the call log not counted as a
@@ -907,9 +994,12 @@ after their copy, yours where before - 20 to 250 ms (200 for your side), the
 last search within 2 ms of that and the move in the recorder's own log (or
 settled on, its move waiting for a quiet moment at the end), or nothing
 found where it can be (within 20 ms of their copy, or its best within 25
-ms, or beyond the range in the second call), then a second call aimed at the other side of
-their copy by the first's delay, one call at least lined up (`ear_echo`,
-Android 14 and later; 1.18.2); a phone call moved to the mixer for 24 s with a
+ms), or nothing standing out, or only now and then at its 250 ms edge, beyond
+the range (the Android 14 AVD put it 300 ms after their copy once), then a
+second call aimed at the other side of their copy by the first's delay - or,
+where the first moved nothing, at your side, 40 ms, and where it went beyond,
+at their side, 85 ms - one call at least lined up (`ear_echo`, Android 14 and
+later; 1.18.2); a phone call moved to the mixer for 24 s with a
 voice at -40 dBFS fed to the microphone and the stand-in's talker from 8 s: Copy
 a report saying, read during the call, that its last stretch went into the
 file at -18 LUFS within 2, raised by 3 dB or more, and after the move back to
@@ -932,7 +1022,7 @@ ended mid-call and brought back by the call's own watch, both parts saved as
 one call and told once, and a call ended while its recorder is down ended
 from the audio mode (1.5 s out), what the recorder left saved as a part
 (`messenger_recorder_lost`, Android 14 and later). Then a call's waveform, kept as it is
-saved; the list working out its waveforms with the app stopped 4 s mid-decode,
+saved; the list working out its rows' waveforms with the app stopped 4 s mid-decode,
 its decoders' reads and output held from then - on Android 12 and 13 until Android's codec
 watchdog has taken a decoder away five times, 40 stops at most - the app living
 through each and, opened afresh, working its first waveforms out again
@@ -1006,7 +1096,12 @@ same in a folder picked through Android's own picker, where it waits renamed
 in its folder (Android 17 reports that file under its old name, issue #51),
 and one there whose 30 days are up removed by the daily pass; one name saved
 twice in each, the second under the name Android made, then trashed in both, a
-row each on the real screen, Restore all and Delete all for good;
+row each on the real screen, Restore all and Delete all for good; Delete
+tapped in the shade on a call's notification, its recording moved to
+Recently deleted in one tap and the notification turned into *Moved to
+Recently deleted*, then Undo tapped there, the recording and the call's
+notification back - with whether Android closed the shade after each
+(`aftercall_delete_undo`, 1.19);
 the app started again in Deck (dark), Multitrack and Memo, opening in each;
 and a message, kept from its row, a kept message again after the app is
 uninstalled and installed again - its marks read back from the file.
@@ -1086,7 +1181,16 @@ the user's USB debugging off again 3 s after it). Then an
 Off from the background, JemRec 20 s off the
 screen: the app's process lives, where the call service asking for the
 foreground, which Android refuses there, took it on all four AVDs
-(2026-11-05). Then the header's *Tap to allow this Wi-Fi*: on a Wi-Fi
+(2026-11-05). Then *JemRec is still off*, its hour cut to seconds by the debug
+build: it comes, and its Turn on, tapped in the shade, has JemRec on, the
+notification gone and a call recorded; JemRec switched off and opened again
+from Recents stays off, after a Back that ended its window from Android 14 (no
+record of it left in the tasks) and kept it on 12 and 13 (no finish in
+Android's events log); on before its time, or with Remind me
+switched off on its screen, nothing comes; with JemRec's process ended and
+the phone put in Doze it is held, and comes once Doze ends; force-stopped, it
+comes as JemRec is opened; and the phone restarted, it comes after the restart
+(`off_reminder`, 1.21). Then the header's *Tap to allow this Wi-Fi*: on a Wi-Fi
 Android has not allowed (its allowance taken back first, and given back by
 the check's cleanup whatever its start did: one that failed left it taken,
 and the three checks after it failed so on the Android 15 AVD, 2026-12-04;
@@ -1179,7 +1283,17 @@ Meet and as Teams, the stand-in call from `shellserver/probe/standin`
 recorded, each with its tag, and, as imo, two it plays the rule's wrong way - its call as
 media (`--es usage media`) and the audio mode never set (`--ez mode false`) -
 not recorded, with Copy a report saying which part of the rule each missed;
-removed after. Then Settings' About: the installed version shown as the
+removed after. Then phone calls switched off in Settings (`phone_calls_off`,
+1.24), the row tapped as a person taps it: in Automatic and in Ask first a
+call each way leaves no recording, no question and no wake of the app, and the
+Calls tab reads it as switched off; from Android 14 a stand-in's call as imo is
+recorded, or asked about, and before it the header's *Cannot record* opens the
+row at a tap; a caller is answered and taken over, the message kept and
+nothing recorded after it, which the call's notification says; switched on
+again, a call is recorded, and one it is switched off during is recorded to its
+end - or, its recorder ended then, to that moment, the one brought back leaving
+the rest and the notification saying so until the hang-up; and a question up as
+it is switched off goes with the call. Then Settings' About: the installed version shown as the
 package has it, and *Newest version* handing GitHub's newest release to the
 browser (Android's record of the start). Then Wi-Fi coming back: with a kick of the keep-alive failed twice off Wi-Fi
 and a minute or more from its next try, and no screen up, Wi-Fi's own run has
@@ -1296,7 +1410,17 @@ app op) said in Ask first - and not while they are allowed - its Turn on on
 their own page (`notifications_off`,
 Android 13 and later); a picked folder
 deleted, the next call saved in the standard folder with a notification and
-home's notice saying so (`folder_lost`); and the recorder ended mid-call,
+home's notice saying so (`folder_lost`); a picked folder moved away
+after a call, the notification's Play keeping the notice - the app's log
+saying it kept it for a place that did not answer - the Calls tab reading
+the call out of reach and its waveform's file untouched, then the folder
+moved back - and on Android 17, which takes the access away with the
+folder, chosen again: the recording listed and not in Recently deleted, the
+call read as recorded, its waveform the same file (`folder_out_of_reach`,
+1.19.1); a picked folder of 300 recordings, the first opening of the list
+reading each file's length, the next none, one more after a file was
+written, and waveforms worked out for the rows on screen only
+(`folder_of_many`, 1.19.2); and the recorder ended mid-call,
 brought back while the call is up by the call's own watch, said in the call's
 notification, both parts saved and neither said to have stopped early, the
 call's one notification saying it is in two parts -
@@ -1321,7 +1445,9 @@ written but not published, and published with the recorder's copy not yet
 deleted, the debug build holding the save there (`SaveHold`), and the process
 ending itself straight after the save journal's writes (before the first
 publish, and after the recorder's copy went) - in the standard folder and a
-picked one, the call saved whole and once at the next open, nothing left
+picked one, the call saved whole and once by the app's next process - its
+next open, or Android's own start for a job due, which on the 16 AVD came
+11 ms after the end and saved it 0.16 s later (2026-12-17) - nothing left
 pending (`killed_mid_save`); the emulator killed 16 to 21 s into a recorded
 call and booted cold, as a battery that dies does - the file's synced part
 saved once at the next start, within 8 s of where the cut came (the sync's
@@ -1342,6 +1468,17 @@ once and an ended recorder brought back by a kick (`doze`); and the app's
 process ended in the background - `am kill`, which ends an app's process only
 once it is safe to, in the background, as Android does for the memory - and
 JemRec back on the screen and the home tab it was left on (`process_death`).
+And its settings through a file (`settings_file`, 1.23): saved and opened in
+Android's own screens, JemRec's process ended under each, every setting but the
+messenger apps back as it was, those the recorder keeps in it too, the people
+of *Whose calls to record* found by their numbers among contacts made anew, and
+what no file may touch left alone.
+And its language changed under it (`language`, 1.25): to Ukrainian in the middle
+of a recorded call, and back to English with JemRec not running. The call is
+saved whole; its notifications, the channels' names in Android's settings and
+the screens are in the language of now. From Android 13 it is JemRec's own
+language that changes, on 12 the phone's, which a small probe run as the shell
+sets (`LanguageProbe`).
 And that a call's recording is a valid Ogg Opus stream by RFC 7845 - each
 page's position where its last packet ends, the last page marked - read from
 its bytes without the app's code, and every recording this install owns so
@@ -1354,6 +1491,54 @@ but an emulator, and needs a `google_apis` image.
 A pre-push hook runs the tests and lint before anything leaves the machine:
 
     git config core.hooksPath tools/hooks
+
+## Adding a language
+
+The text is in `app/src/main/res/values/strings*.xml`, each with a comment where
+the English alone does not say where it stands, what goes into its places or how
+much room it has. A language is one more folder:
+
+1. `res/values-<language>/`, with the same files. `language` in `strings.xml` is
+   the folder's own code and `language_name` the language's name for itself.
+2. The code in `localeFilters` in `app/build.gradle.kts`. Android's language page
+   lists it by itself.
+3. The names of Android's menus (`strings_menus.xml`) from AOSP's own translation
+   ([SettingsLib](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/packages/SettingsLib/res/),
+   and Settings), not one of ours: they are what the user looks for.
+4. In `TranslationsTest`: the plural forms the language counts by (`quantities`),
+   what it puts in quotes that is on no screen (`quotedOtherwise`), and the words
+   it may keep in Latin letters. The test reads « » as the marks round the name
+   of a screen or a setting: a language with others gives it its own.
+
+Then the tests say what is wrong with it:
+
+- `TranslationsTest`: a text missing or left over, a plural form the language
+  needs and has not, a place (`%1$s`) or a menu's token lost or added, a text left
+  in English, a screen or setting named in a sentence otherwise than on the
+  screen itself.
+- The screen tests draw each screen a second and a third time, before they are
+  done with it: with every text in marks, where one with none is text left in the
+  code, and in each translation, where a row's supporting text keeps to three
+  lines, no word is broken in the middle and nothing is cut off that is not in
+  English. To look at them all, `mkdir app/build/screens-<language>` and run
+  them: each screen is drawn into that folder in the language.
+- `SettingsLinesTest`: every line a setting can say under its name, in each look
+  and each language, in three lines.
+- `TextInCodeTest` looks for text given straight to a screen, a notification or a
+  message, and `TextCallsTest` that each call gives its text the values it has
+  places for, that none is read once and kept, and that no text is unused.
+- Android's lint: a text with no translation, a plural with a form missing.
+
+None of them can say whether the words are right. For that a translation is read
+twice by readers who did not write it: one compares each text with the English and
+the place it is shown; the other sees the translation alone and puts it back into
+English, and where that differs, the meaning was lost. On Ukrainian (2026-12-23)
+the two found 111 and 34 of 1,212 texts to change, by readers of half the texts
+each. A fault worth knowing before starting: a name or a word put into a sentence
+stays as it is, so the sentence must not ask for another ending («Повідомлення від
+Олена» - it became «Повідомлення: Олена»).
+
+A new text needs every translation in the same change: the build fails without.
 
 ## Checks beyond the tests
 

@@ -10,10 +10,9 @@ import com.jemcik.jemrec.Prefs
 import com.jemcik.jemrec.R
 import com.jemcik.jemrec.capture.AfterCallReceiver
 import com.jemcik.jemrec.capture.CaptureDaemon
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import com.jemcik.jemrec.text.counted
+import com.jemcik.jemrec.text.Dates
+import com.jemcik.jemrec.text.words
 
 /**
  * Calls that should have been recorded and were not, said out loud.
@@ -33,10 +32,11 @@ import java.util.Locale
  * ONLY WHERE A RECORDING WAS OWED
  *
  * Automatic mode only - in ask-first a call without a recording is usually one
- * the user said no to. Only calls since the user last changed the recorder
- * switch or the mode, because a call made while it was off is not a missed
- * one. Only calls long enough to have been worth it, and over long enough ago
- * that the save had its chance. Only with call-log access, which is optional;
+ * the user said no to - and only with phone calls recorded at all. Only
+ * calls since the user last changed the recorder switch, the mode or Phone
+ * calls, because a call made while it was off is not a missed one. Only calls
+ * long enough to have been worth it, and over long enough ago that the save
+ * had its chance. Only with call-log access, which is optional;
  * without it this does nothing and the self-test says it could not check.
  *
  * What counts as recorded is the ledger (see CallLedger), not the files on
@@ -63,13 +63,17 @@ internal object MissedCalls {
     /** Reported calls stay listed this long unless the notification is cleared. */
     private const val LIST_FOR_MS = 24L * 60 * 60 * 1000
 
-    /** The recorder switch or the mode changed: calls before now were made
+    /** The recorder switch, the mode or Phone calls changed: calls before now were made
      *  under other rules and are not this check's business. */
     fun coverageChanged(context: Context) {
         Prefs.of(context).edit { putLong(KEY_COVERED_SINCE, System.currentTimeMillis()) }
         // The Calls tab's record of it, for saying why a call went unrecorded.
         CoverageHistory.note(context)
     }
+
+    /** Start fresh: what to report begins again at the first check after
+     *  setup, as on a phone new to JemRec ([coveredSince]). */
+    internal fun forget(context: Context) = Prefs.of(context).edit { remove(KEY_COVERED_SINCE) }
 
     private fun coveredSince(context: Context): Long {
         val prefs = Prefs.of(context)
@@ -147,11 +151,11 @@ internal object MissedCalls {
             .sortedByDescending { it.at }
         if (listed.isEmpty()) return
 
-        val title = if (listed.size == 1) "A call was not recorded" else "${listed.size} calls were not recorded"
+        val title = counted(R.plurals.calls_missed_title, listed.size)
         val lines = listed.map { "${it.label}, ${at(it.at)}, ${AfterCall.length(it.seconds.toDouble())}" }
         val body = lines.take(5).joinToString("\n") +
-            (if (lines.size > 5) "\n…and ${lines.size - 5} more" else "") +
-            "\n\nRun the self-test to see why."
+            (if (lines.size > 5) "\n" + words(R.string.calls_missed_more, lines.size - 5) else "") +
+            "\n\n" + words(R.string.calls_missed_self_test)
         val selfTest = PendingIntent.getActivity(
             context, 3201, DeepLink.intent(context, DeepLink.Kind.SELF_TEST, LINK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -162,7 +166,7 @@ internal object MissedCalls {
             context, 3202, DeepLink.intent(context, DeepLink.Kind.CALLS),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val notification = AfterCall.problem(context, title, body, calls, "Self-test" to selfTest, collapsed = lines.first())
+        val notification = AfterCall.problem(context, title, body, calls, words(R.string.calls_action_self_test) to selfTest, collapsed = lines.first())
             .setDeleteIntent(seen(context))
             .setOnlyAlertOnce(true)
             // Callers' names are not for the lock screen: there it says only
@@ -204,14 +208,7 @@ internal object MissedCalls {
         AfterCall.cancelProblem(context, NOTIFICATION_ID)
     }
 
-    /** "14:05" today, "3 Oct 14:05" before that: Latin digits and English
-     *  months, as the rest of JemRec's times, among the notification's
-     *  English words. */
-    internal fun at(millis: Long, now: Long = System.currentTimeMillis()): String {
-        val then = Calendar.getInstance().apply { timeInMillis = millis }
-        val day = Calendar.getInstance().apply { timeInMillis = now }
-        val today = then.get(Calendar.YEAR) == day.get(Calendar.YEAR) &&
-            then.get(Calendar.DAY_OF_YEAR) == day.get(Calendar.DAY_OF_YEAR)
-        return SimpleDateFormat(if (today) "HH:mm" else "d MMM HH:mm", Locale.US).format(Date(millis))
-    }
+    /** "14:05" today, "3 Oct 14:05" before that. */
+    internal fun at(millis: Long, now: Long = System.currentTimeMillis()): String =
+        if (Dates.isToday(millis, now)) Dates.time(millis) else "${Dates.day(millis)} ${Dates.time(millis)}"
 }

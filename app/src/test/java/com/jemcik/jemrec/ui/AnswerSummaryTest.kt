@@ -1,14 +1,18 @@
 package com.jemcik.jemrec.ui
 
 import com.jemcik.jemrec.answering.AnswerDiagnostics
+import com.jemcik.jemrec.calls.CallRules
+import com.jemcik.jemrec.text.EnglishText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
 import java.util.Locale
 import java.util.TimeZone
 
 /** The answering machine's row in Settings, and why its switch may be off. */
 class AnswerSummaryTest {
+    @get:Rule val english = EnglishText()
 
     private val passed = AnswerDiagnostics.StageOne(permissions = true, inCallMusic = true, screening = false, describe = "")
     private val failed = passed.copy(inCallMusic = false)
@@ -27,6 +31,45 @@ class AnswerSummaryTest {
         assertEquals("Paused after an emergency call", answerSummary(AnswerUi(enabled = true, pausedUntil = 1L)))
         // Off, it is just off.
         assertEquals("Off", answerSummary(AnswerUi(pausedUntil = 1L)))
+    }
+
+    private val told = UiState(canReadCallLog = true, canReadContacts = true)
+    private val atOnce = AnswerUi(enabled = true, strangersAtOnce = true, results = mapOf("2G" to AnswerDiagnostics.Verdict.WORKS))
+
+    /** The row says what happens to a stranger now, not only what was chosen. */
+    @Test fun theStrangersRowSaysWhatHappensToThem() {
+        fun said(a: AnswerUi, state: UiState) = strangersSummary(a, state).let { it.text to it.problem }
+        assertEquals("The same delay" to false, said(AnswerUi(), told))
+        assertEquals("The same delay" to false, said(AnswerUi(), UiState()))
+        assertEquals("At once" to false, said(atOnce, told))
+        val needs = "Needs your call log and contacts. The same delay until then." to true
+        // Contacts left out too: any caller may be one, so none is answered.
+        assertEquals(
+            "Needs your call log and contacts. Not answered until then." to true,
+            said(AnswerUi(enabled = true, strangersAtOnce = true), UiState(ruleContacts = CallRules.Contacts.NONE)),
+        )
+        assertEquals(needs, said(atOnce, UiState()))
+        assertEquals(needs, said(atOnce, told.copy(canReadCallLog = false)))
+        assertEquals(needs, said(atOnce, told.copy(canReadContacts = false)))
+        val leftOut = "Not answered: Whose calls to record leaves them out" to false
+        assertEquals(leftOut, said(atOnce, told.copy(ruleOtherNumbers = false)))
+        assertEquals(leftOut, said(AnswerUi(), told.copy(ruleOtherNumbers = false)))
+    }
+
+    /** And the summaries say "at once" only where it is so. */
+    @Test fun strangersAtOnceIsSaidOnlyWhereItIsSo() {
+        assertEquals("After 20 seconds, callers you don't know at once", answerSummary(atOnce, strangersAtOnce(atOnce, told)))
+        assertEquals(
+            "After 20 seconds, callers you don't know at once - not tested on this phone yet",
+            answerSummary(atOnce.copy(results = emptyMap()), strangersAtOnce = true),
+        )
+        assertEquals("Off", answerSummary(atOnce.copy(enabled = false), strangersAtOnce = true))
+        for (state in listOf(
+            UiState(), told.copy(canReadCallLog = false), told.copy(canReadContacts = false), told.copy(ruleOtherNumbers = false),
+        )) {
+            assertEquals("After 20 seconds", answerSummary(atOnce, strangersAtOnce(atOnce, state)))
+        }
+        assertEquals("After 20 seconds", answerSummary(atOnce, strangersAtOnce(atOnce.copy(strangersAtOnce = false), told)))
     }
 
     /** Cleared by an update, it says so - not "not tested" - until a test is
@@ -75,7 +118,7 @@ class AnswerSummaryTest {
         assertEquals("Run the checks below first", AnswerUi().blocked)
         assertEquals("This phone failed the checks below", AnswerUi(stageOne = failed).blocked)
         assertEquals("Needs exact call tracking, in Settings", AnswerUi(stageOne = passed, callTracking = false).blocked)
-        assertEquals("Record a greeting first", AnswerUi(stageOne = passed).blocked)
+        assertEquals("Add a greeting first", AnswerUi(stageOne = passed).blocked)
         assertNull(AnswerUi(stageOne = passed, greetingSeconds = 6.0).blocked)
     }
 

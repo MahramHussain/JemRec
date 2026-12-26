@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -13,10 +14,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,8 +35,10 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -40,11 +49,15 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.jemcik.jemrec.R
 import com.jemcik.jemrec.minutesSeconds
+import com.jemcik.jemrec.text.counted
+import com.jemcik.jemrec.text.words
 import com.jemcik.jemrec.ui.theme.LocalLook
 import com.jemcik.jemrec.ui.theme.Look
 import com.jemcik.jemrec.ui.theme.LookFonts
 import com.jemcik.jemrec.ui.theme.multitrackColors
+import kotlinx.coroutines.delay
 
 /**
  * What time it is, for the lists' day headings. The clock, except in the
@@ -120,6 +133,41 @@ internal fun YieldingRow(gap: Dp, content: @Composable () -> Unit) {
     }
 }
 
+/** How long a first reading may take before [StillReading] says so. */
+private const val SAID_AFTER_MS = 500L
+
+/** A CircularProgressIndicator's own size (Material 3's tokens). */
+private val CIRCLE = 40.dp
+
+/**
+ * A first reading still out, where what it reads will be: the two lists, and
+ * the screens that wait for it. It was a blank, for as long as it took - the
+ * list of issue #211's picture. Not at once: most are in before half a
+ * second, and Material has no indicator for what takes under 200 ms
+ * (m3.material.io, Progress indicators, read 2026-12-18). Said to a screen
+ * reader as it comes, not only where a finger finds it (WCAG 2.2, 4.1.3):
+ * its place, at its size, is there from the start, as Compose announces a
+ * change in a live region, not one that appears with its words - and a place
+ * of no size is not one to it
+ * (AndroidComposeViewAccessibilityDelegateCompat, ui 1.13.1, 2026-12-18).
+ */
+@Composable
+internal fun StillReading(modifier: Modifier = Modifier) {
+    var said by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(SAID_AFTER_MS)
+        said = true
+    }
+    Box(
+        modifier.defaultMinSize(CIRCLE, CIRCLE).semantics(mergeDescendants = true) {
+            liveRegion = LiveRegionMode.Polite
+            if (said) contentDescription = words(R.string.list_loading)
+        },
+    ) {
+        if (said) CircularProgressIndicator()
+    }
+}
+
 /** What a list says when its chips and search leave nothing: the
  *  Recordings tab's and the Calls tab's, [why] in a line under it. */
 @Composable
@@ -132,7 +180,7 @@ internal fun NoMatches(why: String) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "No matches",
+            words(R.string.list_no_matches),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -155,7 +203,7 @@ internal fun NoMatches(why: String) {
 @Composable
 internal fun DayHeading(day: Day, count: Int, calls: Boolean = false) {
     // Heard with what it counts: "Today, 3" said nothing of what the 3 was.
-    val said = "$count ${if (calls) "call" else "recording"}${if (count == 1) "" else "s"}"
+    val said = counted(if (calls) R.plurals.list_calls else R.plurals.list_recordings, count)
     when (LocalLook.current) {
         Look.MEMO -> LookHeading(
             day.title, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
@@ -167,11 +215,10 @@ internal fun DayHeading(day: Day, count: Int, calls: Boolean = false) {
         )
         Look.MULTITRACK -> {
             // Recordings are the editor's clips; calls are calls.
-            val unit = if (calls) "CALL" else "CLIP"
             LookHeading(
                 day.title,
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
-                end = if (count == 1) "1 $unit" else "$count ${unit}S",
+                end = counted(if (calls) R.plurals.list_multi_calls else R.plurals.list_multi_clips, count),
                 flag = true,
                 endSaid = said,
             )
@@ -264,7 +311,7 @@ internal fun LookHeading(
 internal fun DirectionArrow(
     incoming: Boolean,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    description: String = if (incoming) "Incoming" else "Outgoing",
+    description: String = if (incoming) words(R.string.row_incoming) else words(R.string.row_outgoing),
 ) {
     // Right to left, the arrow is the mirror image - out up-left, in
     // down-right - as Material mirrors its call_made and call_received
@@ -312,7 +359,7 @@ internal fun PauseGlyph(tint: Color, modifier: Modifier = Modifier, size: Dp = 2
 }
 
 /** mm:ss, for the scrubber's two ends. In Latin digits in any language, as
- *  the rows' times are (SimpleDateFormat, Locale.US): the phone's own made
+ *  the rows' times are (text/Dates.kt): the phone's own made
  *  Arabic-Indic digits in Arabic or Persian, which the looks' fonts do not
  *  have, beside Latin ones - and so for every m:ss the app draws. */
 internal fun clock(ms: Int): String {

@@ -4,8 +4,10 @@ import android.content.Context
 import android.os.ParcelFileDescriptor
 import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
+import com.jemcik.jemrec.R
 import com.jemcik.jemrec.audio.AudioStream
 import com.jemcik.jemrec.audio.OggSink
 import com.jemcik.jemrec.audio.OpusOggWriter
@@ -21,6 +23,7 @@ import com.jemcik.jemrec.calls.CoverageHistory
 import com.jemcik.jemrec.calls.VoipApps
 import com.jemcik.jemrec.calls.VoipCallNotes
 import com.jemcik.jemrec.capture.CaptureDaemon
+import com.jemcik.jemrec.text.words
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +35,7 @@ import java.io.File
 import java.io.FileDescriptor
 import java.net.Socket
 import java.util.Date
+import java.util.Locale
 
 /**
  * Turns a finished recording the daemon wrote during a call into a saved .ogg.
@@ -176,11 +180,18 @@ object RecordingSaver {
         data object GreetingFailed : Outcome
 
         /** Could not fetch or the read broke off; the daemon copy is LEFT for a
-         *  later retry. */
+         *  later retry. [reason] in English, as the log has it; [told] as
+         *  the user is told it. */
         data class Failed(val reason: String) : Outcome {
+            internal constructor(why: Why) : this(why.log)
+
+            private val why: Why? get() = Why.entries.firstOrNull { it.log == reason }
+
+            val told: String get() = why?.let { words(it.text) } ?: reason
+
             /** The file could not be written - the storage full, likeliest -
              *  as opposed to a recorder out of reach or a transfer cut short. */
-            val writing: Boolean get() = reason == NOT_WRITTEN || reason == UNPUBLISHED
+            val writing: Boolean get() = why == Why.NOT_WRITTEN || why == Why.UNPUBLISHED
         }
     }
 
@@ -381,11 +392,7 @@ object RecordingSaver {
         // Exact call tracking: Telecom's own account of the calls this
         // recording holds. Without it - switched off, or Telecom told us
         // nothing about this one - the call log is the one way to know.
-        val tracked = if (CallTracking.enabled(context)) {
-            CallTracking.callsIn(CallTracking.calls(context), startedAt.time, incoming, joined = file.joined)
-        } else {
-            emptyList()
-        }
+        val tracked = callsHeld(context, recfile, startedAt.time, file)
         val history = CoverageHistory.read(context)
         if (SavePlan.switchedOff(tracked, history)) {
             Log.i(TAG, "save: recording was switched off during $recfile; discarding it")
@@ -418,7 +425,7 @@ object RecordingSaver {
                 lost?.let { LostMessages.used(context, it) }
                 Log.i(TAG, "save: $recfile was never answered - only ringing, not saved")
                 dropFromDaemon(context, recfile, announce = true) {
-                    CallLedger.noteRecording(context, decision.start, decision.incoming, 0)
+                    CallLedger.noteRecording(context, decision.start, decision.incoming, 0, place = PlacesAnswered.GONE)
                 }
                 Outcome.NotAnswered
             }
@@ -494,6 +501,11 @@ object RecordingSaver {
                 val written = write(
                     context, recfile, cut.parts, phoneCall = true, message = message, clock = clock,
                     orWhole = cut.orWhole, offBy = offBy, part = isPart, skips = skips, emptyNote = emptyNote,
+                    // Answered by the machine and nothing said: accounted for,
+                    // or the missed-call check told of a call not recorded.
+                    savedNote = {
+                        cut.wordless.forEach { CallLedger.noteGreetingHangUp(context, it.startMillis, it.incoming) }
+                    },
                     lastPacket = when {
                         endedAt != null -> { lastSlot -> StoppedEarly.check(startedAt.time, lastSlot, endedAt, others) }
                         missed != null -> { lastSlot -> StoppedEarly.marked(startedAt.time, lastSlot, missed) }
@@ -634,7 +646,10 @@ object RecordingSaver {
             if (part.message) RecordingMarks.Messages.mark(context, name)
             if (part.part) RecordingMarks.Parts.mark(context, listOf(name))
             if (part.phoneCall) {
-                CallLedger.noteRecording(context, part.startMillis, part.incoming, part.seconds, part.callAt)
+                CallLedger.noteRecording(
+                    context, part.startMillis, part.incoming, part.seconds, part.callAt,
+                    PlacesAnswered.placeOf(part.place.uri, part.place.filePath),
+                )
             } else {
                 CallLedger.noteMessenger(context, part.startMillis, part.incoming, part.seconds)
             }
@@ -1074,6 +1089,8 @@ object RecordingSaver {
         skips: List<SaveJournal.Skip> = emptyList(),
         /** Noted with [skips] as an empty file goes. */
         emptyNote: () -> Unit = {},
+        /** Noted with [skips] once every part is published. */
+        savedNote: () -> Unit = {},
         facts: (Part) -> RecordingTags.Facts,
     ): Outcome {
         val fetched = try {
@@ -1085,7 +1102,7 @@ object RecordingSaver {
         } catch (t: Throwable) {
             // Could not even reach the daemon: keep the file, try again later.
             Log.w(TAG, "save: cannot reach the daemon for $recfile, will retry", t)
-            return Outcome.Failed("The recorder could not be reached.")
+            return Outcome.Failed(Why.UNREACHABLE)
         }
 
         // Tagged, unless writing this file has failed before: a work copy and
@@ -1105,7 +1122,7 @@ object RecordingSaver {
             Log.i(
                 TAG,
                 "save: %s - %d packets, the first %.2f s after the start, then %d gap(s), %.2f s"
-                    .format(recfile, transfer.seen, first / 1000.0, clock.gaps, clock.lostMs / 1000.0),
+                    .format(Locale.US, recfile, transfer.seen, first / 1000.0, clock.gaps, clock.lostMs / 1000.0),
             )
         }
 
@@ -1136,19 +1153,19 @@ object RecordingSaver {
             }
             WriteOutcome.Ending.NOWHERE -> {
                 open.values.forEach { it.target.abandon() }
-                Outcome.Failed("There was nowhere to save it.")
+                Outcome.Failed(Why.NOWHERE)
             }
             WriteOutcome.Ending.NOT_WRITTEN -> {
                 Log.e(TAG, "save: a file from $recfile could not be finished; keeping the daemon's copy")
                 open.values.forEach { it.target.abandon() }
-                Outcome.Failed(NOT_WRITTEN)
+                Outcome.Failed(Why.NOT_WRITTEN)
             }
             WriteOutcome.Ending.PUBLISH -> {
                 SaveHold.reached(SaveHold.At.PUBLISH, recfile)
                 // Decided now, said once published - and written down with
                 // the rest, for a save cut short there (SaveJournal).
                 val early = lastPacket?.invoke(transfer.lastSlot)
-                publish(context, recfile, counts, phoneCall, message, early, part, skips).let {
+                publish(context, recfile, counts, phoneCall, message, early, part, skips, savedNote).let {
                     if (it is Outcome.Saved && early != null) {
                         StoppedEarly.tell(context, early, clock(), it.name)
                         SaveJournal.told(context, recfile)
@@ -1187,7 +1204,7 @@ object RecordingSaver {
             }
             WriteOutcome.Ending.BROKE_OFF -> {
                 open.values.forEach { it.target.abandon() }
-                Outcome.Failed("Something went wrong while saving it.")
+                Outcome.Failed(Why.BROKE_OFF)
             }
             WriteOutcome.Ending.SWITCHED_OFF -> {
                 Log.i(TAG, "save: recording was switched off during $recfile; discarding it")
@@ -1230,6 +1247,7 @@ object RecordingSaver {
         early: StoppedEarly.Early? = null,
         partOf: Boolean = false,
         skips: List<SaveJournal.Skip> = emptyList(),
+        savedNote: () -> Unit = {},
     ): Outcome = withContext(NonCancellable) {
         // Stopped well before its call: shorter than the call, no short call
         // (review round 14) - marked by name, and in the journal.
@@ -1254,7 +1272,8 @@ object RecordingSaver {
         SaveHold.reached(SaveHold.At.PUBLISHING, recfile)
         var last: Outcome.Saved? = null
         var unpublished = false
-        val published = mutableListOf<Pair<Part, Int>>()
+        // Each part saved, its length, and where it went (PlacesAnswered.placeOf).
+        val published = mutableListOf<Triple<Part, Int, String?>>()
         for ((o, count) in counts) {
             val (packets, seconds) = count
             if (packets == 0L) {
@@ -1279,15 +1298,15 @@ object RecordingSaver {
             val undelivered = o.undelivered
             Log.i(
                 TAG,
-                "save: wrote %d packets, %.1fs from %s".format(packets, seconds, recfile) +
-                    if (undelivered > 0) ", %.2fs not delivered by the capture".format(undelivered) else "",
+                "save: wrote %d packets, %.1fs from %s".format(Locale.US, packets, seconds, recfile) +
+                    if (undelivered > 0) ", %.2fs not delivered by the capture".format(Locale.US, undelivered) else "",
             )
             // As the file is called: the part's name is the one asked for,
             // and a place that found it taken gave another.
             val name = o.target.name
             if (phoneCall) RecordingMarks.Directions.note(context, name, o.part.incoming)
             RecordingMarks.Starts.note(context, mapOf(name to RecordingMarks.Starts.Start(o.part.startMillis, o.part.callAt.takeIf { it >= 0 })))
-            published += o.part to seconds.toInt()
+            published += Triple(o.part, seconds.toInt(), PlacesAnswered.placeOf(o.target.uri, o.target.filePath))
             if (message) RecordingMarks.Messages.mark(context, name)
             if (part) RecordingMarks.Parts.mark(context, listOf(name))
             RecordingLibrary.announce(name)
@@ -1305,19 +1324,21 @@ object RecordingSaver {
         // made the next collection take the whole recording for saved
         // before and delete it, the part that did not publish with it.
         if (!unpublished) {
-            published.forEach { (part, seconds) ->
+            published.forEach { (part, seconds, place) ->
                 if (phoneCall) {
-                    CallLedger.noteRecording(context, part.startMillis, part.incoming, seconds, part.callAt)
+                    CallLedger.noteRecording(context, part.startMillis, part.incoming, seconds, part.callAt, place)
                 } else {
                     CallLedger.noteMessenger(context, part.startMillis, part.incoming, seconds)
                 }
             }
             // And the calls the rules left out, by the same rule: the own
-            // call's entry is the file's start (SaveJournal.Skip).
+            // call's entry is the file's start (SaveJournal.Skip). So the
+            // [savedNote]'s.
             noteSkips(context, skips)
+            savedNote()
         }
         when {
-            last == null -> return@withContext Outcome.Failed(UNPUBLISHED)
+            last == null -> return@withContext Outcome.Failed(Why.UNPUBLISHED)
             // A part that would not publish: the daemon's copy stays,
             // so its audio is not lost - a duplicate of the others later,
             // from the next collection, is better.
@@ -1513,8 +1534,14 @@ object RecordingSaver {
     /** The files whose write has failed: saved untagged from then on. */
     private const val KEY_WRITE_FAILED = "save_write_failed"
 
-    private const val NOT_WRITTEN = "The recording could not be written. Is the storage full?"
-    private const val UNPUBLISHED = "The recording could not be written."
+    /** Why a file was not saved: [log] for the log, [text] for the user. */
+    internal enum class Why(val log: String, @param:StringRes val text: Int) {
+        UNREACHABLE("The recorder could not be reached.", R.string.calls_not_saved_unreachable),
+        NOWHERE("There was nowhere to save it.", R.string.calls_not_saved_nowhere),
+        NOT_WRITTEN("The recording could not be written. Is the storage full?", R.string.calls_not_saved_not_written),
+        UNPUBLISHED("The recording could not be written.", R.string.calls_not_saved_unpublished),
+        BROKE_OFF("Something went wrong while saving it.", R.string.calls_not_saved_broke_off),
+    }
 
     /** Whether writing [recfile] has failed before, noting nothing. */
     private fun writeFailedBefore(context: Context, recfile: String): Boolean =
@@ -1556,17 +1583,37 @@ object RecordingSaver {
     internal suspend fun othersWaiting(context: Context, recfile: String): List<com.jemcik.jemrec.calls.CallLedger.Recorded> =
         CallMatch.pendingRecorded(daemon.pending(context).orEmpty().filter { it != recfile }).filterNot { it.joined }
 
+    /** The calls [recfile], begun at [start], holds by Telecom's account
+     *  (CallTracking.callsIn); empty without exact call tracking. The other
+     *  recordings are read only where it would hold more than one: one of
+     *  them may be that call's own. Recordings alone: a call left out, or
+     *  switched off, is noted by its own start while in another's file - in
+     *  two, where the recorder was lost between them, and the second one's
+     *  save then kept it inside the other call's recording (review of 1.20's
+     *  fixes). */
+    internal suspend fun callsHeld(context: Context, recfile: String, start: Long, file: DaemonFile): List<CallTracking.Tracked> {
+        if (!CallTracking.enabled(context)) return emptyList()
+        val all = CallTracking.calls(context)
+        val held = CallTracking.callsIn(all, start, file.incoming, file.joined)
+        if (held.size < 2) return held
+        val others = otherStarts(context, recfile) { it.accounted - it.skipped.toSet() - it.switchedOff.toSet() }
+        return CallTracking.callsIn(all, start, file.incoming, file.joined, others)
+    }
+
     /** The starts of the recordings known besides [recfile]: those saved
-     *  (CallLedger) and those still waiting on the recorder. */
-    private suspend fun otherStarts(context: Context, recfile: String): List<Long> {
+     *  (CallLedger) and those still waiting on the recorder. [of] the ledger:
+     *  every recording it knows - one left out, a message's, a messenger's
+     *  too; a skipped file shielded nothing (review round 16). */
+    private suspend fun otherStarts(
+        context: Context,
+        recfile: String,
+        of: (CallLedger.Ledger) -> List<CallLedger.Recorded> = { it.accounted + it.messengerRecordings },
+    ): List<Long> {
         // The recorder's list first, then the ledger: a file saved between
         // the two reads leaves the list as it enters the ledger, and read
         // the other way round it would be in neither (1.16.1's review).
         val waiting = (daemon.pending(context).orEmpty() - recfile).mapNotNull { startMillis(it) }
-        val ledger = com.jemcik.jemrec.calls.CallLedger.read(context)
-        // Every recording the ledger knows: one left out, a message's, a
-        // messenger's too - a skipped file shielded nothing (review round 16).
-        return waiting + (ledger.accounted + ledger.messengerRecordings).map { it.startMillis }
+        return waiting + of(CallLedger.read(context)).map { it.startMillis }
     }
 
     /** The call's start time, from the recorder's name for its file. */

@@ -30,12 +30,43 @@ internal class FolderDocument(uri: Uri) : ProviderItem(uri) {
      *  there is nobody to ask here, as there is for MediaStore. */
     override fun deleteForGood(context: Context): Boolean =
         DocumentsContract.deleteDocument(context.contentResolver, uri)
+
+    /** Its name, as the folder gives it now, not a trashed one, read as the
+     *  listing reads it (TrashNames.inFolder): a restore renames it. Only
+     *  where the provider's IDs outlive a rename: Android's own folder
+     *  provider gives the old uri no answer after one, its document ID
+     *  being the path, and its delete for good fails there, as for a file
+     *  gone - and deletes nothing. */
+    override fun back(context: Context): Boolean = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_FLAGS),
+            null, null, null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use false
+            val name = cursor.getString(0) ?: return@use false
+            // Before Android 17 the bit means nothing, as in the listing.
+            val restorable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+                (cursor.getInt(1) and DocumentsContract.Document.FLAG_SUPPORTS_RESTORE) != 0
+            TrashNames.inFolder(name, DocumentsContract.getDocumentId(uri), restorable) == null
+        } == true
+    }.getOrDefault(false)
 }
 
 /** The folder the user picked, if they picked one. */
 internal object FolderRecordings {
 
     private const val TAG = "JemRec"
+
+    /** What [listing] asks of each file: the flags only from Android 17,
+     *  where the one read of them means something. */
+    private fun columns() = listOfNotNull(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_SIZE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        DocumentsContract.Document.COLUMN_FLAGS.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN },
+    ).toTypedArray()
 
     /** One file in the folder; [trashed] as [TrashNames.inFolder] reads it, null
      *  if it is not in the trash. */
@@ -46,7 +77,11 @@ internal object FolderRecordings {
         val sizeBytes: Long?,
         val modifiedMillis: Long,
         val trashed: Pair<String, Long?>?,
-    )
+    ) {
+        /** What its length is asked by (RecordingLengths): its own name,
+         *  trashed or not. */
+        internal val asked by lazy { RecordingLengths.Asked(trashed?.first ?: name, uri, sizeBytes, modifiedMillis) }
+    }
 
     /** Somewhere to write [name], if a folder is picked and will take it. */
     fun open(context: Context, name: String): RecordingStore.Target? {
@@ -124,24 +159,19 @@ internal object FolderRecordings {
 
     /** The same, or null if the folder could not be listed - which an
      *  empty list would hide from a pass that marks the folder gone through
-     *  (OldRecordingPages; review, 2026-11-18). Empty with none chosen. */
-    fun listing(context: Context): List<Document>? = runCatching {
-        val tree = RecordingStore.treeUri(context) ?: return emptyList()
+     *  (OldRecordingPages; review, 2026-11-18). Empty with none chosen.
+     *  Taken whole though a provider says it is still loading
+     *  (DocumentsContract.EXTRA_LOADING): Nextcloud's says so of any listing
+     *  over a minute after its last sync, with every row it knows there
+     *  (its DocumentLister.kt, b1941e10, read 2026-12-18) - as not whole,
+     *  such a folder was never gone through. */
+    fun listing(context: Context, chosen: android.net.Uri? = RecordingStore.treeUri(context)): List<Document>? = runCatching {
+        val tree = chosen ?: return emptyList()
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(
             tree, DocumentsContract.getTreeDocumentId(tree),
         )
         val out = mutableListOf<Document>()
-        context.contentResolver.query(
-            children,
-            arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_SIZE,
-                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
-                DocumentsContract.Document.COLUMN_FLAGS,
-            ),
-            null, null, null,
-        )?.use { cursor ->
+        context.contentResolver.query(children, columns(), null, null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
                 val name = cursor.getString(1) ?: continue
                 if (!name.endsWith(".${RecordingStore.EXTENSION}")) continue
@@ -167,17 +197,26 @@ internal object FolderRecordings {
      * document at its first packet, and it stays empty until the tags are
      * copied in, so a save under way, or one killed half way, was a row of 0 B.
      */
-    fun list(context: Context, documents: List<Document>): List<Recording> =
-        documents.filter { it.trashed == null && (it.sizeBytes != 0L || !RecordingStore.holdsNothing(context, it.uri)) }
-            .map { Recordings.describe(context, it.name, it.uri, it.sizeBytes ?: 0L, whenMillis = it.modifiedMillis) }
+    fun list(context: Context, documents: List<Document>): List<Recording> {
+        val listed = documents.filter { listed(context, it) }
+        val lengths = RecordingLengths.of(context, listed.map { it.asked })
+        return listed.mapIndexed { i, doc -> Recordings.describe(doc.name, doc.uri, doc.sizeBytes ?: 0L, lengths[i], doc.modifiedMillis) }
+    }
 
-    /** What is in the trash there. */
-    fun trashed(context: Context, documents: List<Document>): List<Recording> =
-        documents.mapNotNull { doc ->
-            val (name, expires) = doc.trashed ?: return@mapNotNull null
-            Recordings.describe(context, name, doc.uri, doc.sizeBytes ?: 0L, whenMillis = doc.modifiedMillis)
-                .copy(expiresAtMillis = expires)
+    /** Whether [list] lists [doc]. */
+    fun listed(context: Context, doc: Document): Boolean =
+        doc.trashed == null && (doc.sizeBytes != 0L || !RecordingStore.holdsNothing(context, doc.uri))
+
+    /** What is in the trash there. With no [durations], no file is opened
+     *  to ask for its length (RecordingLibrary.whereabouts). */
+    fun trashed(context: Context, documents: List<Document>, durations: Boolean = true): List<Recording> {
+        val trashed = documents.filter { it.trashed != null }
+        val lengths = if (durations) RecordingLengths.of(context, trashed.map { it.asked }) else LongArray(trashed.size)
+        return trashed.mapIndexed { i, doc ->
+            Recordings.describe(doc.asked.name, doc.uri, doc.sizeBytes ?: 0L, lengths[i], doc.modifiedMillis)
+                .copy(expiresAtMillis = doc.trashed?.second)
         }
+    }
 
     /** Delete for good what has waited its time, by [now]. How many went. */
     fun purgeExpired(context: Context, documents: List<Document>, now: Long): Int = documents.count { doc ->

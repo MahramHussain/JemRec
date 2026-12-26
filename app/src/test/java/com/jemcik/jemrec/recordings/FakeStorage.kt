@@ -91,7 +91,7 @@ internal class FakeMediaStore : ContentProvider() {
         val durationMillis: Long = 0,
         val relativePath: String = "Recordings/JemRec/",
         var trashed: Boolean = false,
-        val expiresSeconds: Long = 0,
+        var expiresSeconds: Long = 0,
         var pending: Boolean = false,
         /** A row Android counts as nobody's: from before a reinstall. */
         val notOurs: Boolean = false,
@@ -135,8 +135,21 @@ internal class FakeMediaStore : ContentProvider() {
         /** Asking for the rows fails, with this. */
         var listing: Exception? = null
 
+        /** False: no cursor, as ContentResolver.query gives where the
+         *  provider "returns null, or if it crashes". */
+        var answers = true
+
         /** What a row's name becomes as it stops being pending. */
         var finishesAs: (String) -> String = { it }
+
+        /** A trash or restore as MediaProvider makes it: every update that
+         *  sets IS_TRASHED=1 gives the row a new DATE_EXPIRES, 30 days on,
+         *  and renames its file ".trashed-<expiry>-<name>", its
+         *  DISPLAY_NAME left as it was; IS_TRASHED=0 clears the expiry and
+         *  names the file back (FileUtils.computeDateExpires and
+         *  computeDataFromValues, AOSP MediaProvider a183e2b, read
+         *  2026-12-18). Off, a trash changes the flag alone. */
+        var trashesAsAndroid = false
 
         fun install(writesIn: File? = null) {
             rows.clear()
@@ -151,7 +164,9 @@ internal class FakeMediaStore : ContentProvider() {
             refuses = null
             changesNothing = false
             listing = null
+            answers = true
             finishesAs = { it }
+            trashesAsAndroid = false
             Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
         }
 
@@ -166,7 +181,7 @@ internal class FakeMediaStore : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
         sortOrder: String?,
-    ): Cursor = query(
+    ): Cursor? = query(
         uri, projection,
         Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
@@ -175,12 +190,13 @@ internal class FakeMediaStore : ContentProvider() {
         null,
     )
 
-    override fun query(uri: Uri, projection: Array<out String>?, queryArgs: Bundle?, cancellationSignal: CancellationSignal?): Cursor {
+    override fun query(uri: Uri, projection: Array<out String>?, queryArgs: Bundle?, cancellationSignal: CancellationSignal?): Cursor? {
         val selection = queryArgs?.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)
         val args = queryArgs?.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)?.toList().orEmpty()
         val match = queryArgs?.getInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE) ?: MediaStore.MATCH_EXCLUDE
         queries += Query(selection, args, match)
         listing?.let { throw it }
+        if (!answers) return null
         // SQL's LIKE, for the one selection asked: % is anything.
         val like = args.firstOrNull()
             ?.takeIf { selection == "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" }
@@ -245,7 +261,17 @@ internal class FakeMediaStore : ContentProvider() {
         if (row.notOurs) throw SecurityException("not this app's: $uri")
         val asked = values!!.keySet().associateWith { values.get(it) }
         changes += Change(row.id, asked, extras?.getInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE) ?: MediaStore.MATCH_EXCLUDE)
-        asked[MediaStore.MediaColumns.IS_TRASHED]?.let { row.trashed = it == 1 }
+        asked[MediaStore.MediaColumns.IS_TRASHED]?.let {
+            row.trashed = it == 1
+            if (trashesAsAndroid) {
+                row.expiresSeconds = if (row.trashed) (System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000) / 1000 else 0
+                row.file?.let { now ->
+                    val to = File(now.parentFile, if (row.trashed) ".trashed-${row.expiresSeconds}-${row.name}" else row.name)
+                    check(now.renameTo(to)) { "could not rename $now" }
+                    row.file = to
+                }
+            }
+        }
         asked[MediaStore.MediaColumns.IS_PENDING]?.let {
             if (row.pending && it == 0) row.name = finishesAs(row.name)
             row.pending = it == 1
@@ -333,6 +359,14 @@ internal class FakeFolder : ContentProvider() {
          *  null makes none, and the provider says so with no uri. */
         var creates: (String) -> String? = { it }
 
+        /** What opening a document gives in its file's place - a pipe, a
+         *  failure thrown; null, the file. */
+        var opens: (File) -> ParcelFileDescriptor? = { null }
+
+        /** Run as the folder's own document is asked for - whether it is
+         *  there - before the answer. */
+        var asked: () -> Unit = {}
+
         /** How many times the folder has been listed. */
         var listed = 0
 
@@ -346,6 +380,8 @@ internal class FakeFolder : ContentProvider() {
             listing = null
             children = null
             creates = { it }
+            opens = { null }
+            asked = {}
             listed = 0
             byId.clear()
             Robolectric.setupContentProvider(FakeFolder::class.java, AUTHORITY)
@@ -379,11 +415,16 @@ internal class FakeFolder : ContentProvider() {
         // The folder's own document - asked whether it is there - one row,
         // while the folder is.
         if (uri.lastPathSegment != "children" && DocumentsContract.getDocumentId(uri) == treeId) {
+            asked()
             if (dir.isDirectory) cursor.addRow(columns.map { if (it == Document.COLUMN_DOCUMENT_ID) treeId else null }.toTypedArray<Any?>())
             return cursor
         }
         // A document's own uri asks for that one: its file, by the ID it was given.
         val only = uri.takeIf { it.lastPathSegment != "children" }?.let { byId[DocumentsContract.getDocumentId(it)] }
+        // Gone - renamed, its ID being its path, or deleted: Android's
+        // folder provider answers no row for it either - no cursor, or an
+        // error - which the app reads the same.
+        if (only != null && !only.exists()) throw FileNotFoundException("$uri")
         (only?.let(::listOf) ?: dir.listFiles().orEmpty().sortedBy { it.name }).forEach { file ->
             val shown = shows(file)
             byId[shown.id] = file
@@ -444,6 +485,7 @@ internal class FakeFolder : ContentProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         granted()
         val file = byId[DocumentsContract.getDocumentId(uri)] ?: throw FileNotFoundException("$uri")
+        opens(file)?.let { return it }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
     }
 
