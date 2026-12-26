@@ -37,6 +37,13 @@ class AppStorageTargetTest {
     private fun write(target: RecordingStore.Target) =
         FileOutputStream(target.descriptor.fileDescriptor).run { write(bytes); flush() }
 
+    @Test fun onlyTheRecordingsFolderIsSharedUnderItsName() {
+        val folder = FakeStorage.appFolder(context)
+        assertEquals(name, FakeStorage.appUri(context, File(folder, name)).lastPathSegment)
+        val sibling = File(folder.parentFile, "recordings-old/$name")
+        assertTrue(runCatching { FakeStorage.appUri(context, sibling) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
     @Test fun aFinishedFileOfTheNameIsLeftAlone() {
         // A part of a call that was published, its recording tried again for
         // the part that was not.
